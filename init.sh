@@ -117,6 +117,14 @@ echo ""
 mkdir -p "$AI_DIR"
 echo "📁 .ai/ 目录就绪"
 
+# F5: Ensure .ai/.gitignore ignores *.bak backups so Stage 2 never commits them
+AI_GITIGNORE="$AI_DIR/.gitignore"
+if [[ ! -f "$AI_GITIGNORE" ]]; then
+    printf '*.bak\n' > "$AI_GITIGNORE"
+elif ! grep -qxF '*.bak' "$AI_GITIGNORE" 2>/dev/null; then
+    printf '\n*.bak\n' >> "$AI_GITIGNORE"
+fi
+
 # 微型模式: 4 个核心文件 (+ ALWAYS_FILES 中的 MODE_REFERENCE.md, README.md)
 # TEST_LOG.md 是必需的 — Mode 4 需要写入测试记录，Mode 5 铁三角需要 TEST_LOG 凭证
 MICRO_FILES=("NEXT.md" "STATUS.md" "LESSONS.md" "TEST_LOG.md")
@@ -166,6 +174,15 @@ copy_template_file() {
     fi
 }
 
+# F4: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
+if [[ -f "$SKILL_SOURCE/skill.md" && -f "$AI_DIR/MODE_REFERENCE.md" ]]; then
+    SKILL_VER=$(grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" | head -n 1 | sed 's/Skill //')
+    OLD_MREF_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$AI_DIR/MODE_REFERENCE.md" | head -n 1 | sed 's/Version\*\*: //')
+    if [[ -n "$SKILL_VER" && -n "$OLD_MREF_VER" && "$SKILL_VER" != "$OLD_MREF_VER" ]]; then
+        echo "  ⚠️  Version mismatch (installed): skill.md=$SKILL_VER vs .ai/MODE_REFERENCE.md=$OLD_MREF_VER (updating now)"
+    fi
+fi
+
 # 总是安装 MODE_REFERENCE.md (compact 适配器依赖它) — 强制覆盖但先备份
 # MODE_REFERENCE.md 是生成的技能模板（非项目数据），必须始终保持同步
 for file in "${ALWAYS_FILES[@]}"; do
@@ -207,7 +224,7 @@ fi
 # ============================================================
 
 RULES_PATH="$AI_DIR/RULES.md"
-if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
+if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false && "$LITE_MODE" = false ]]; then
     # Only auto-fill on fresh install (file was just created, not overwritten)
     # Check if this is a fresh template (has placeholders AND no .bak exists = not a user-edited file)
     if grep -qE '\{auth_middleware_name\}|\{语言 1\}|\{spaces / tabs\}' "$RULES_PATH" 2>/dev/null; then
@@ -246,11 +263,11 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
             if [[ "$DESIGN_IS_REAL" = false ]]; then
                 echo "  ⏭️  RULES.md 保留模板占位符（DESIGN.md 尚未填充真实内容，待 Mode 0 填充）"
             else
-                # Heuristic: detect primary language from real design content (NO fabricated Python default)
+                # Heuristic: detect primary language from real design content (NO fabricated Python default; F5 React != TS)
                 LANG_NAME=""; STYLE=""; INDENT=""
-                if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
+                if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|\.tsx?([^A-Za-z]|$)"; then
                     LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
-                elif echo "$DESIGN_CONTENT" | grep -qE "JavaScript|Node\.js|Express|Next\.js"; then
+                elif echo "$DESIGN_CONTENT" | grep -qE "JavaScript|React|Vue|Angular|Node\.js|Express|Next\.js"; then
                     LANG_NAME="JavaScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
                 elif echo "$DESIGN_CONTENT" | grep -qE "(^|[^A-Za-z])Python([^A-Za-z]|$)|FastAPI|Django|Flask"; then
                     LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
@@ -265,8 +282,8 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
                 if [[ -z "$LANG_NAME" ]]; then
                     echo "  ⏭️  RULES.md 保留模板占位符（DESIGN.md 未匹配已知技术栈，不臆造默认值）"
                 else
-                    # Heuristic: detect auth middleware from design content
-                    AUTH_MW="无（基于 user_id 隔离）"
+                    # F5: Only replace {auth_middleware_name} when an auth signal exists (no fabrication)
+                    AUTH_MW=""
                     if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
                         AUTH_MW="JWT"
                     elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
@@ -275,16 +292,19 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
                         AUTH_MW="Session"
                     fi
 
-                    # Perform replacements (use temp file for macOS compatibility)
                     sed \
-                        -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
                         -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
                         -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
                         -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
                         -e "s/{e.g., 120}/120/g" \
                         "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
 
-                    echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
+                    if [[ -n "$AUTH_MW" ]]; then
+                        sed -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
+                            "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
+                    fi
+
+                    echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=${AUTH_MW:-unchanged})"
                 fi
             fi
         else
@@ -303,6 +323,8 @@ echo "🔌 安装 IDE 适配器"
 # All selectable IDE names (order matters for menu numbering)
 IDE_NAMES=("cursor" "cursor-legacy" "cline" "windsurf" "claude" "gemini" "agents" "antigravity" "kiro")
 
+# F5: Normalize IDE_LIST to lowercase before checking auto/all
+IDE_LIST=$(echo "$IDE_LIST" | xargs | tr '[:upper:]' '[:lower:]')
 if [[ "$IDE_LIST" = "auto" || "$IDE_LIST" = "all" ]]; then
     # Detect which IDEs already have config directories/files in the target project
     # Using parallel arrays for Bash 3.2 (macOS default) compatibility instead of declare -A
@@ -415,15 +437,38 @@ else
         fi
     else
         IFS=',' read -ra IDES <<< "$IDE_LIST_CLEAN"
+        NON_EMPTY_IDES=()
+        for _item in "${IDES[@]}"; do
+            _trimmed=$(echo "$_item" | xargs)
+            [[ -n "$_trimmed" ]] && NON_EMPTY_IDES+=("$_trimmed")
+        done
+        if [[ ${#NON_EMPTY_IDES[@]} -eq 0 ]]; then
+            echo "  ❌ -i/--ide 参数未包含任何有效 IDE 名称。"
+            exit 1
+        fi
+        IDES=("${NON_EMPTY_IDES[@]}")
     fi
 fi
 
-# B2: Warn if MODE_REFERENCE.md or adapters version differs from skill.md
-if [[ -f "$SKILL_SOURCE/skill.md" && -f "$TEMPLATES_DIR/MODE_REFERENCE.md" ]]; then
+# B2/F4: Compare skill.md version against source MODE_REFERENCE.md, installed .ai/MODE_REFERENCE.md, and source adapters
+if [[ -f "$SKILL_SOURCE/skill.md" ]]; then
     SKILL_VER=$(grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" | head -n 1 | sed 's/Skill //')
-    MREF_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$TEMPLATES_DIR/MODE_REFERENCE.md" | head -n 1 | sed 's/Version\*\*: //')
-    if [[ -n "$SKILL_VER" && -n "$MREF_VER" && "$SKILL_VER" != "$MREF_VER" ]]; then
-        echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs MODE_REFERENCE.md=$MREF_VER. Run: python tools/adapter_generator.py"
+    if [[ -n "$SKILL_VER" ]]; then
+        for ver_check in "$TEMPLATES_DIR/MODE_REFERENCE.md" "$AI_DIR/MODE_REFERENCE.md"; do
+            if [[ -f "$ver_check" ]]; then
+                FOUND_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ver_check" | head -n 1 | sed 's/Version\*\*: //')
+                if [[ -n "$FOUND_VER" && "$SKILL_VER" != "$FOUND_VER" ]]; then
+                    echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs $ver_check=$FOUND_VER. Run: python tools/adapter_generator.py"
+                fi
+            fi
+        done
+        for ad_file in "$ADAPTERS_DIR"/*.md "$ADAPTERS_DIR"/*.mdc; do
+            [[ -f "$ad_file" ]] || continue
+            AD_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ad_file" | head -n 1 | sed 's/Version\*\*: //')
+            if [[ -n "$AD_VER" && "$SKILL_VER" != "$AD_VER" ]]; then
+                echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs $(basename "$ad_file")=$AD_VER. Run: python tools/adapter_generator.py"
+            fi
+        done
     fi
 fi
 
@@ -739,13 +784,18 @@ if [ ! -z "$STAGED_PROD_FILES" ]; then
   fi
 fi
 
-# === 6. v2.0: Optional AIStateValidator check (B2) ===
+# === 6. v2.0: Optional AIStateValidator check (B2 / F4) ===
+# Assumes tools/validators.py is located at repository root; skips with warning if click is not installed
 if [ -f "tools/validators.py" ] && [ -d ".ai" ]; then
   PY_BIN=$(command -v python3 || command -v python || true)
   if [ ! -z "$PY_BIN" ]; then
-    if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
-      echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
-      HAS_ERROR=1
+    if "$PY_BIN" -c "import click" >/dev/null 2>&1; then
+      if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
+        echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
+        HAS_ERROR=1
+      fi
+    else
+      echo "⚠️ [ProjectOrchestrator Linter] Skipping AIStateValidator (python module 'click' not installed)"
     fi
   fi
 fi

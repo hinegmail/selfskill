@@ -48,6 +48,32 @@ jobs:
       run: |
         python -m pytest test_integration.py -v --tb=short
 
+    - name: Verify init script BOM and line endings
+      run: |
+        python - <<'EOF'
+        from pathlib import Path
+        import sys
+
+        errors = []
+        ps1 = Path('init.ps1').read_bytes()
+        if not ps1.startswith(b'\xef\xbb\xbf'):
+            errors.append("init.ps1 missing UTF-8 BOM (EF BB BF) required by Windows PowerShell 5.1")
+        if b'\n' in ps1.replace(b'\r\n', b''):
+            errors.append("init.ps1 contains bare LF line endings (expected CRLF)")
+
+        sh = Path('init.sh').read_bytes()
+        if not sh.startswith(b'#'):
+            errors.append("init.sh must start with '#' (no UTF-8 BOM allowed)")
+        if b'\r' in sh:
+            errors.append("init.sh contains CR/CRLF line endings (expected pure LF)")
+
+        if errors:
+            for e in errors:
+                print(f"❌ {e}")
+            sys.exit(1)
+        print("✓ init.ps1 (BOM=1, CRLF) and init.sh (BOM=0, LF) verified")
+        EOF
+
     - name: Validate skill.md syntax
       working-directory: ./tools
       run: |

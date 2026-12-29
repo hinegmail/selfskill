@@ -62,6 +62,7 @@ Simplified flow:
 - Mode 4: Run tests, write results to TEST_LOG.md (simplified: command + exit code only).
 - Mode 4.5: Skip.
 - Mode 5: Update only `NEXT.md`, `STATUS.md` (TL;DR + timestamp), `LESSONS.md`, `TEST_LOG.md`.
+- Cognitive Distillation: Distill into `STATUS.md` under `## Distilled Rules` (no `RULES.md`).
 
 Retain: NEXT.md gate, Hard Stop, EVOLUTION_LOG output, Forbidden Behaviors.
 
@@ -72,9 +73,12 @@ Use only: `requirements.md`, `DESIGN.md`, `TASKS.md`, `STATUS.md`, `NEXT.md`, `S
 Omit: `RULES.md`, `DECISIONS.md`, `LESSONS.md`, `EVOLUTION_PROPOSALS.md`
 
 Lite Mode degradation rules:
+- Mode 0 (`RULES.md` fill): skip if `.ai/RULES.md` does not exist.
 - Mode 1 Action 4 (`RULES.md` reload): skip if `.ai/RULES.md` does not exist.
+- Mode 2 Action 2 (`LESSONS.md` grep): skip if `.ai/LESSONS.md` does not exist (note `Lite Mode: LESSONS.md omitted` in contract card).
 - Mode 5 Action 5 (`LESSONS.md` write-back): skip if `.ai/LESSONS.md` does not exist.
-- Mode 6 / Mode 6.5 (`EVOLUTION_PROPOSALS.md`): skip proposal writes if `.ai/EVOLUTION_PROPOSALS.md` does not exist (suggest upgrading to Full Mode without `-Force`).
+- Mode 6 / Mode 6.5 (`EVOLUTION_PROPOSALS.md`): skip proposal writes/reads if `.ai/EVOLUTION_PROPOSALS.md` does not exist (output in chat and suggest upgrading to Full Mode without `-Force`).
+- §6 Cognitive Distillation / `LESSONS.md` Cap: skip (no `LESSONS.md` / `RULES.md` / `EVOLUTION_PROPOSALS.md`).
 
 Retain: Seven-mode engine, NEXT.md gate, Hard Stop, EVOLUTION_LOG output, Forbidden Behaviors.
 
@@ -109,10 +113,12 @@ You must follow these modes sequentially unless the user explicitly requests a s
 |---|---|---|
 | `Mode 1 (CONTEXT_AUDIT)` | `"确认"` / `"继续"` | Enter **Mode 2 (Task Planning)** |
 | `Mode 2 (AWAITING_APPROVAL)` + `contract_status: DRAFT` | `"确认"` / `"批准"` | Set `contract_status: APPROVED` + `current_mode: Mode 3 (IN_PROGRESS)`, enter **Mode 3** |
+| `Mode 3 (IN_PROGRESS)` | `"继续"` / `"确认"` | Continue Mode 3 implementation (or clarify if coding is already complete) |
 | `Mode 3 (AWAITING_VERIFICATION)` | `"测试通过"` / `"收口"` | Verify `.ai/TEST_LOG.md` has real Exit Code `0` for current task first; if missing, refuse Mode 5 and require Mode 4 |
 | `Mode 3 (AWAITING_VERIFICATION)` | `"确认"` | **Ambiguous** — MUST ask user to clarify (`"运行测试"` vs `"需要修改"`). NEVER guess |
 | `Mode 4 (PASSED)` | `"收口"` / `"测试通过"` | Enter **Mode 5 (Phase Closeout)** |
 | `Mode 4 (VALIDATING)` or `Mode 4 (FAILED)` | `"收口"` / `"测试通过"` | **Refuse Mode 5** and report incomplete/failed validation |
+| `Mode 4.5 (DOC_SYNC)` | `"收口"` / `"确认完成"` | Enter **Mode 5 (Phase Closeout)** |
 | `current_mode` missing, unparseable, or `NEXT.md` ≠ `STATUS.md` | Any | **Halt in Mode 1**, report the inconsistency; NEVER infer mode from chat memory |
 | `NONE` (`no active task`) | `"继续"` | Report all tasks completed; ask user for next task or Mode 6 evolution |
 
@@ -150,8 +156,8 @@ You must follow these modes sequentially unless the user explicitly requests a s
    - **Auto-extract and populate** all ⚠️/❌ runtime files:
      - **STEERING.md**: Extract project name, core value, tech stack from `requirements.md`. Extract architecture modules from `DESIGN.md`. Extract milestones from `TASKS.md`. Build the INDEX chapter mapping. Write complete content.
      - **STATUS.md**: Extract project name. Count tasks in TASKS.md → set `项目整体进度`. Extract current phase/milestone from TASKS.md → set `当前开发阶段`. Set `当前活跃任务` from the first `[ ]` task. Populate `## 📈 里程碑执行状态` with all milestones from TASKS.md and their task counts. Set `last_audit_timestamp` to current UTC. Write TL;DR summary.
-     - **NEXT.md**: Find the first `[ ]` task in TASKS.md. Write it as Active Task with its acceptance criteria. Ensure file paths reference the current project, not template source paths.
-     - **RULES.md**: Fill template placeholders using data extracted from `DESIGN.md` and `TASKS.md`:
+     - **NEXT.md**: Find the first `[ ]` task in TASKS.md. Write it as Active Task with its acceptance criteria and fill `§前序依赖检查` (`* **前置依赖**: 无` when no dependency). Ensure file paths reference the current project, not template source paths.
+     - **RULES.md** *(if `.ai/RULES.md` exists; skip in Lite/Micro Mode)*: Fill template placeholders using data extracted from `DESIGN.md` and `TASKS.md`:
        - `{auth_middleware_name}`: Extract from DESIGN.md auth/login section. If no formal middleware exists, write `无（基于 user_id 隔离）`.
        - `{语言 1}`: Extract primary language from DESIGN.md tech stack (e.g., `Python`).
        - `{风格指南，如 PEP 8 / ESLint + Prettier}`: Extract from TASKS.md coding standards section (e.g., `PEP 8 + mypy 类型检查`).
@@ -239,7 +245,7 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
      > 
      > After recovery, I will re-run the NEXT.md gate validation.
    - **Micro Mode**: Skip Check B (no TASKS.md). Only perform Check A (if NEXT.md task is done, set next task) and Check C.
-   - **State Validation (when `tools/validators.py` exists)**: Run `python tools/validators.py validate-ai-dir .ai`. If it exits non-zero, halt in Mode 1 and report every validation error before advancing.
+   - **State Validation (when `tools/validators.py` exists at repo root and `click` is installed)**: Run `python tools/validators.py validate-ai-dir .ai`. If it exits non-zero, halt in Mode 1 and report every validation error before advancing. (Skip with a warning if `tools/validators.py` is absent or `click` is not installed.)
 6. **Idle-State Task Selection (空闲态任务选定)**:
    - If Check C determined that NEXT.md is in idle state (including: says "no active task", has non-task content, or is empty) AND TASKS.md has uncompleted tasks (`[ ]`):
      - Select the **first uncompleted task** from TASKS.md (respecting task dependencies and phase order).
@@ -255,7 +261,7 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
      - **Action when upgrade signal triggers**: Output a prominent recommendation:
        > ⚠️ [Mode Upgrade Suggestion] This task has grown beyond Micro Mode scope (N criteria, M files). Consider upgrading to Lite Mode by running: `init.ps1 -Lite -Force` (Windows) or `./init.sh --lite --force` (macOS/Linux). This will add planning files (requirements.md, DESIGN.md, TASKS.md, STEERING.md). **Note: `-Force` will overwrite existing .ai/ template files (with .bak backups). To only add missing files without overwriting, run without `-Force`.**
      - Do **not** force the upgrade — proceed with Micro Mode if the user confirms, but warn that planning files will be unavailable.
-9. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 1 (CONTEXT_AUDIT)`.
+9. **Persist State (Non-Destructive)**: Only write `Mode 1 (CONTEXT_AUDIT)` to `NEXT.md` & `STATUS.md` if `current_mode` is currently `Mode 1`, `NONE`, or missing. For any other persisted state (`Mode 2`–`Mode 6.5`), **do NOT overwrite `current_mode`** — keep it read-only and report the read state in the audit output.
 10. Output the audit report.
 11. **Do not modify any code files.**
 
@@ -395,9 +401,10 @@ Task Planning
 3. **No Phantom Code**: Every claimed functionality must be written into actual files.
 4. **No Mock / No Fake Fallback (真实数据源铁律)**: Once environment/database is initialized, NEVER hardcode mock/fake/dummy data or silent fake fallbacks in production source files (outside `tests/` / `*.test.*` / `*.spec.*`). If DB/API returns empty, render an explicit Empty State or run seed scripts instead of faking UI data.
 5. **Hard Stop Principle (物理硬停机)**:
-   - When coding is complete, the AI **MUST IMMEDIATELY STOP TURN**.
+   - When coding is complete, **Persist State**: update BOTH `.ai/NEXT.md` `当前模式` and `.ai/STATUS.md` `current_mode` to `Mode 3 (AWAITING_VERIFICATION)`.
+   - Immediately **STOP TURN**.
    - It is **STRICTLY FORBIDDEN** to automatically advance to Mode 4.5 or Mode 5.
-   - The AI must output changed files and recommended test commands, and transition to `AWAITING_VERIFICATION` state.
+   - The AI must output changed files and recommended test commands.
 
 **Output** (after implementation):
 ```markdown
@@ -450,7 +457,7 @@ Task Planning
 **Precondition**: Mode 3 implementation completed. Code changes exist.
 
 **Actions**:
-0. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 4 (VALIDATING)` (update to `Mode 4 (PASSED)` on Exit Code 0, or back to `Mode 3 (IN_PROGRESS)` on failure).
+0. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 4 (VALIDATING)` (update to `Mode 4 (PASSED)` on Exit Code `0`, or `Mode 4 (FAILED)` on non-zero exit code).
 1. **Execute Tiered Verification (执行分级验收)**:
    - **Tier 1 (Static/Lint + Anti-Mock Scan)**: Run syntax check, typecheck (`tsc`, `mypy`, `ruff`, etc.), and scan `git diff` (excluding test files) to ensure no `mockData`/`fakeData`/`dummyData` or hardcoded fake UI arrays were introduced.
    - **Tier 2 (Automated Test Suite)**: Execute the project's native test runner (e.g. `pytest`, `npm test`, `cargo test`, `go test`) with exact task test paths.
@@ -462,9 +469,10 @@ Task Planning
    - Write actual executed commands, exit codes, and stdout/stderr summary directly into `.ai/TEST_LOG.md`.
 4. **Failure Handling**:
    - If ANY test fails (exit code != 0):
+     - Set `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 4 (FAILED)`.
      - Record failure in `.ai/TEST_LOG.md` (command, error summary, root cause).
      - **FORBIDDEN** to enter Mode 5.
-     - Return to **Mode 3** for targeted repair.
+     - Return to **Mode 3** for targeted repair (set `current_mode: Mode 3 (IN_PROGRESS)` when starting repair).
 5. **Context Health Check**:
    - If test-fix loop iteration ≥ `mitigation_threshold` (default: 3), halt development, write post-mortem analysis to `TEST_LOG.md`, and recommend fresh session.
 
@@ -524,13 +532,13 @@ Task Planning
 
 ### Mode 5: Phase Closeout（物理 SSOT 结项与审计归档）
 
-**Trigger**: Validation passed in Mode 4 and user confirms; or user says "测试通过 / 阶段完成 / 收口 / closeout / tests passed".
+**Trigger**: Only per **§4 Short-Command State Routing Table** (`Mode 4 (PASSED)`, `Mode 4.5 (DOC_SYNC)`, or `Mode 3 (AWAITING_VERIFICATION)` with verified `TEST_LOG.md` Exit Code `0`) when user says "测试通过 / 阶段完成 / 收口 / closeout / tests passed".
 
 **Precondition**: **Mode 5 Iron Triangle Gate (铁三角门禁 - 三者必须同时满足)**:
 
 > ⚠️ **Mode 4 validation is a mandatory precondition.** If Mode 4 has not been executed (no TEST_LOG.md entry with Exit Code 0 for this task), Mode 5 **must be refused**. Text-only "tests passed" claims without Mode 4 execution will NOT be accepted.
 >
-> **State Validator Gate (when `tools/validators.py` exists)**: Run `python tools/validators.py validate-ai-dir .ai` before committing. If it exits non-zero, refuse Mode 5 and report the errors.
+> **State Validator Gate (when `tools/validators.py` exists at repo root and `click` is installed)**: Run `python tools/validators.py validate-ai-dir .ai` before committing. If it exits non-zero, refuse Mode 5 and report the errors. (Skip with a warning if absent or `click` is not installed.)
 >
 > **Persist State (on entry)**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 5 (CLOSING)`.
 
@@ -551,7 +559,7 @@ Task Planning
 1. **Git Commit & Evidence Extraction (Two-Stage Commit)**:
    - **Stage 1 — Code Commit**: Stage ONLY the code files changed in this task (use `git add` with explicit file paths from the Mode 2 contract scope, NOT `git add .`). Commit: `git commit -m "feat({scope}): complete task {ID}"`.
    - Retrieve code commit hash: `git rev-parse --short HEAD`.
-   - **Stage 2 — Docs Commit**: After updating all `.ai/` files (steps 2-5 below), stage all modified/created `.ai/` files present in this project mode (`git add .ai/` — works cleanly across Micro, Lite, and Full without failing on missing optional files like `TASKS.md`) and commit: `git commit -m "docs({scope}): closeout task {ID}"`.
+   - **Stage 2 — Docs Commit**: After updating all `.ai/` files (steps 2-5 below), stage all modified/created `.ai/` files excluding backups (`git add .ai/ ':!.ai/*.bak'` — also guarded by `.ai/.gitignore` containing `*.bak`) and commit: `git commit -m "docs({scope}): closeout task {ID}"`.
    - For non-git projects: Record a synthetic hash (e.g., `nogit-{timestamp}`) and skip commit commands.
    - If pre-commit hook rejects: fix the issue and retry. Do NOT bypass the hook.
 2. **Update `.ai/TASKS.md` (BLOCKING)**:
@@ -564,7 +572,7 @@ Task Planning
    - Update `last_audit_timestamp` to current UTC.
 4. **Update `.ai/NEXT.md` (BLOCKING)**:
    - Find the **next single uncompleted task (`[ ]`)** from `TASKS.md` whose dependencies are all satisfied.
-   - Write it into `NEXT.md` as the single active task with an empty contract card, setting `当前模式: Mode 1 (CONTEXT_AUDIT)` and `契约状态: DRAFT`. Also sync `STATUS.md` `current_mode: Mode 1 (CONTEXT_AUDIT)`.
+   - Write it into `NEXT.md` as the single active task with an empty contract card, fill `§前序依赖检查` (`* **前置依赖**: 无` if none), set `当前模式: Mode 1 (CONTEXT_AUDIT)` and `契约状态: DRAFT`. Also sync `STATUS.md` `current_mode: Mode 1 (CONTEXT_AUDIT)`.
    - If all tasks are completed, write **strictly** `no active task`, set `当前模式: NONE` and `契约状态 (contract_status): DRAFT`, and sync `STATUS.md` `current_mode: NONE`.
 5. **Update `.ai/TEST_LOG.md` (& `.ai/LESSONS.md` if present)**:
    - Finalize test conclusions.
@@ -620,7 +628,7 @@ Task Planning
 **Trigger**: Repeated process issues, rule defects, or optimization opportunities observed; or user says "优化规则 / 更新约定 / propose / 进化 / optimize rules / evolve".
 
 **Rules**:
-- **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6 (EVOLUTION)`.
+- **Persist State (save/restore)**: Save prior `current_mode` on entry, set `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6 (EVOLUTION)`, and restore the prior `current_mode` when leaving Mode 6. `contract_status` is **exempt** in Mode 6 (`DRAFT` or `APPROVED` both valid).
 - *(Full Mode)* You **must** actively capture and record project-specific lessons to `.ai/LESSONS.md` during development. *(Lite/Micro Mode: skip if `.ai/LESSONS.md` does not exist.)*
 - Do not wait for "obvious" errors — record any technical insights, API behaviors, configuration quirks, or implementation details that could help future tasks.
 - You **must not** directly modify this Skill, `.ai/RULES.md`, `.ai/DESIGN.md`, or `.ai/TASKS.md` structure.
@@ -677,7 +685,8 @@ Task Planning
 **Trigger**: User says "应用提案 [ID]" / "批准并执行 [ID]" / "批准提案 [ID]" / "拒绝提案 [ID]" / "apply proposal [ID]" / "approve proposal [ID]" / "reject proposal [ID]" (case-insensitive).
 
 **Actions**:
-0. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6.5 (APPLY_PROPOSAL)`.
+0. **Persist State (save/restore)**: Save prior `current_mode` on entry, set `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6.5 (APPLY_PROPOSAL)`, and restore the prior `current_mode` on completion. `contract_status` is **exempt** in Mode 6.5 (`DRAFT` or `APPROVED` both valid).
+   - *(Lite/Micro Mode)* Skip if `.ai/EVOLUTION_PROPOSALS.md` does not exist (suggest upgrading to Full Mode without `-Force`).
 1. **Locate & Verify**: Find the specified proposal ID (e.g., `PROPOSAL-NNNN`) in `.ai/EVOLUTION_PROPOSALS.md`. Check that its current status is `Proposed` or `Approved`.
 2. **Extract Changes**: Parse the exact text patches, file paths, and target lines defined in the proposal. The proposal **must contain** an `### Exact Patch` section with:
    - Target file path
@@ -768,7 +777,7 @@ At the end of every major milestone or phase, **or when LESSONS.md exceeds 20 en
 | Implementation (see Routing Table) | "确认" (Mode 2 only)、"批准"、"开始实现" | "approved", "implement", "go ahead" |
 | Hard Stop → Validation | "运行测试"、"验证"、"执行验证" | "test", "validate", "run tests" |
 | Document Sync (4.5) | "更新文档"、"同步文档"、"文档收口" | "update docs", "sync docs", "document closeout" |
-| Phase Closeout | "测试通过"、"阶段完成"、"收口" | "tests passed", "phase complete", "closeout" |
+| Phase Closeout (see Routing Table) | "测试通过" (Mode 3/4/4.5)、"阶段完成"、"收口" | "tests passed", "phase complete", "closeout" |
 | Evolution | "优化规则"、"更新约定"、"进化" | "optimize rules", "update conventions", "evolve" |
 | Apply Proposal (6.5) | "应用提案"、"批准并执行" | "apply proposal", "execute proposal" |
 | Approve Proposal | "批准提案" | "approve proposal", "approve" |

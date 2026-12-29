@@ -515,14 +515,74 @@ class TestAIStateValidator:
         assert v.validate("# TEST_LOG\n\n## [2026-12-29] Task 1.1: Garbage\n- **Exit Code**: 0abc\n", ".ai/TEST_LOG.md")[0] is False
         assert v.validate("# TEST_LOG\n\n## [2026-12-29] Task 1.1: Comment\n- **Exit Code**: 1\n<!-- 复测 Exit Code: 0 -->\n", ".ai/TEST_LOG.md")[0] is False
         assert v.validate("# TEST_LOG\n\n## [2026-12-29] Task 1.1: Order\n- **复测 Exit Code**: 0\n- **Exit Code**: 1\n", ".ai/TEST_LOG.md")[0] is False
-        assert v.validate("# TEST_LOG\n\n## Malformed Heading\n- **Exit Code**: 0\n", ".ai/TEST_LOG.md")[0] is False
+        assert v.validate("# TEST_LOG\n\n## [malformed-entry\n- **Exit Code**: 0\n", ".ai/TEST_LOG.md")[0] is False
 
-    # [B1] Template .ai directory fails validation
+    # [B1/F3] Template .ai directory fails validation (absolute path — safe from any cwd)
     def test_b1_template_ai_dir_fails(self):
         from validators import AIStateValidator
-        is_valid, errors = AIStateValidator().validate_directory("templates/ai")
+        templates_ai = Path(__file__).resolve().parent.parent / "templates" / "ai"
+        is_valid, errors = AIStateValidator().validate_directory(str(templates_ai))
         assert is_valid is False
         assert len(errors) > 0
+        assert not any("Directory not found" in e for e in errors)
+
+    # [F3] HTML comment spoofing before real mode field must not mask real mode
+    def test_f3_comment_spoofed_mode_ignored(self):
+        from validators import AIStateValidator
+        content = "<!-- 当前模式: Mode 1 -->\n* **当前模式**: Mode 3 (IN_PROGRESS)\n* **契约状态**: DRAFT\n"
+        is_valid, errors = AIStateValidator().validate(content, ".ai/NEXT.md")
+        assert is_valid is False
+        assert any("APPROVED" in e for e in errors)
+
+    # [F3] Multiple conflicting mode fields in same file fail
+    def test_f3_multiple_conflicting_modes_fail(self):
+        from validators import AIStateValidator
+        content = "* **当前模式**: Mode 1 (CONTEXT_AUDIT)\n* **current_mode**: Mode 3 (IN_PROGRESS)\n* **契约状态**: APPROVED\n"
+        is_valid, errors = AIStateValidator().validate(content, ".ai/NEXT.md")
+        assert is_valid is False
+        assert any("conflicting" in e.lower() or "multiple" in e.lower() for e in errors)
+
+    # [F3] TASKS cross-check bypasses: text between [x] and ID, boundary 1.1 vs 1.10, malformed active ID
+    def test_f3_tasks_cross_check_bypasses(self, tmp_path):
+        from validators import AIStateValidator
+        v = AIStateValidator()
+        (tmp_path / "STATUS.md").write_text("# STATUS\n\n## TL;DR\n> Active.\n\n---\n* **当前模式 (current_mode)**: Mode 1\n", encoding="utf-8")
+        (tmp_path / "TEST_LOG.md").write_text("# TEST_LOG\n", encoding="utf-8")
+
+        # 1. Text between [x] and Task ID
+        (tmp_path / "NEXT.md").write_text("* **Task ID**: Task 1.1\n* **当前模式**: Mode 1\n* **契约状态**: DRAFT\n", encoding="utf-8")
+        (tmp_path / "TASKS.md").write_text("- [x] (done) Task 1.1: Foo\n", encoding="utf-8")
+        assert v.validate_directory(str(tmp_path))[0] is False
+
+        # 2. Boundary: Task 1.1 must NOT match Task 1.10
+        (tmp_path / "TASKS.md").write_text("- [ ] Task 1.10: Different task\n", encoding="utf-8")
+        assert v.validate_directory(str(tmp_path))[0] is False
+
+        # 3. Malformed active Task ID must fail rather than silently skip
+        (tmp_path / "NEXT.md").write_text("* **Task ID**: invalid-id\n* **当前模式**: Mode 1\n* **契约状态**: DRAFT\n", encoding="utf-8")
+        (tmp_path / "TASKS.md").write_text("- [ ] Task 1.1: Real task\n", encoding="utf-8")
+        assert v.validate_directory(str(tmp_path))[0] is False
+
+    # [F3] NONE & Mode 6/6.5 contract_status combinations
+    def test_f3_none_and_mode6_combinations(self):
+        from validators import AIStateValidator
+        v = AIStateValidator()
+        assert v.validate("no active task\n* **当前模式**: NONE\n* **契约状态**: APPROVED\n", ".ai/NEXT.md")[0] is False
+        assert v.validate("* **Task ID**: Task 1.1\n* **当前模式**: NONE\n* **契约状态**: DRAFT\n", ".ai/NEXT.md")[0] is False
+        assert v.validate("* **当前模式**: Mode 6 (EVOLUTION)\n* **契约状态**: DRAFT\n", ".ai/NEXT.md")[0] is True
+        assert v.validate("* **当前模式**: Mode 6.5 (APPLY_PROPOSAL)\n* **契约状态**: DRAFT\n", ".ai/NEXT.md")[0] is True
+
+    # [F3] TEST_LOG empty on Mode >=4, numeric 00/+0 accepted, explanatory ## allowed
+    def test_f3_test_log_mode4_empty_and_numeric_exit(self, tmp_path):
+        from validators import AIStateValidator
+        v = AIStateValidator()
+        assert v.validate("# TEST_LOG\n\n## 环境说明\nPython 3.12\n\n## [2026-12-29] Task 1.1: Zeros\n- **Exit Code**: 00\n", ".ai/TEST_LOG.md")[0] is True
+        assert v.validate("# TEST_LOG\n\n## [2026-12-29] Task 1.1: PlusZero\n- **Exit Code**: +0\n", ".ai/TEST_LOG.md")[0] is True
+
+        (tmp_path / "NEXT.md").write_text("* **当前模式**: Mode 4 (PASSED)\n* **契约状态**: APPROVED\n", encoding="utf-8")
+        (tmp_path / "STATUS.md").write_text("# STATUS\n\n## TL;DR\n> Active.\n\n---\n* **当前模式 (current_mode)**: Mode 4 (PASSED)\n", encoding="utf-8")
+        (tmp_path / "TEST_LOG.md").write_text("# TEST_LOG\n", encoding="utf-8")
+        assert v.validate_directory(str(tmp_path))[0] is False
 
 
 if __name__ == '__main__':

@@ -16,4 +16,4 @@ description: "ProjectOrchestrator 敏捷调度引擎：管理 .ai/ SSOT 单一�
 
 **核心原则**: 所有项目状态以 `.ai/` 目录文件为唯一真相源 (SSOT)，禁止基于对话记忆开发。
 
-**Version**: v2.0 | **Generated**: 2026-12-29T09:53:51.736285Z | Auto-generated from skill.md
+**Version**: v2.0 | **Generated**: 2026-12-29T10:04:12.445526Z | Auto-generated from skill.md

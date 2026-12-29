@@ -143,6 +143,17 @@ function Copy-TemplateFile {
     }
 }
 
+# F4: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
+$skillMdEarly = Join-Path $SkillSource "skill.md"
+$installedMrefEarly = Join-Path $AiDir "MODE_REFERENCE.md"
+if ((Test-Path $skillMdEarly) -and (Test-Path $installedMrefEarly)) {
+    $svEarly = [regex]::Match((Get-Content $skillMdEarly -Raw -Encoding UTF8), 'Skill (v\d+\.\d+(?:\.\d+)?)')
+    $imvEarly = [regex]::Match((Get-Content $installedMrefEarly -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
+    if ($svEarly.Success -and $imvEarly.Success -and $svEarly.Groups[1].Value -ne $imvEarly.Groups[1].Value) {
+        Write-Host "  [!] Version mismatch (installed): skill.md=$($svEarly.Groups[1].Value) vs .ai/MODE_REFERENCE.md=$($imvEarly.Groups[1].Value) (updating now)" -ForegroundColor Yellow
+    }
+}
+
 # Always install MODE_REFERENCE.md (compact adapters reference it) — force overwrite
 # MODE_REFERENCE.md is a generated skill template (not project data), must always stay in sync
 foreach ($file in $alwaysFiles) {
@@ -186,8 +197,19 @@ else {
 # Auto-fill RULES.md placeholders from design.md
 # ============================================================
 
+# F5: Ensure .ai/.gitignore ignores *.bak backups so Stage 2 never commits them
+$aiGitignore = Join-Path $AiDir ".gitignore"
+if (-not (Test-Path $aiGitignore)) {
+    Set-Content -Path $aiGitignore -Value "*.bak`n" -Encoding UTF8 -NoNewline
+} else {
+    $giContent = Get-Content $aiGitignore -Raw -Encoding UTF8
+    if ($giContent -notmatch '(?m)^\*\.bak\s*$') {
+        Add-Content -Path $aiGitignore -Value "`n*.bak" -Encoding UTF8
+    }
+}
+
 $rulesPath = Join-Path $AiDir "RULES.md"
-if ((Test-Path $rulesPath) -and -not $Micro) {
+if ((Test-Path $rulesPath) -and -not $Micro -and -not $Lite) {
     $rulesContent = Get-Content $rulesPath -Raw -Encoding UTF8
 
     # Check if placeholders exist
@@ -233,11 +255,11 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
             Write-Host "  [=] RULES.md kept template placeholders (DESIGN.md not filled yet, wait for Mode 0)" -ForegroundColor Yellow
         }
         else {
-            # Heuristic: detect primary language from real design content (NO fabricated Python default)
+            # Heuristic: detect primary language from real design content (NO fabricated Python default; F5 React != TS)
             $lang = ""; $style = ""; $indent = ""
-            if ($designContent -match "TypeScript|React|Vue|Angular") {
+            if ($designContent -match "TypeScript|\.tsx?(?![A-Za-z])") {
                 $lang = "TypeScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
-            } elseif ($designContent -match "JavaScript|Node\.js|Express|Next\.js") {
+            } elseif ($designContent -match "JavaScript|React|Vue|Angular|Node\.js|Express|Next\.js") {
                 $lang = "JavaScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
             } elseif ($designContent -match "\bPython\b|FastAPI|Django|Flask") {
                 $lang = "Python"; $style = "PEP 8 + mypy 类型检查"; $indent = "4 spaces"
@@ -253,8 +275,8 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
                 Write-Host "  [=] RULES.md kept template placeholders (DESIGN.md matched no known tech stack)" -ForegroundColor Yellow
             }
             else {
-                # Heuristic: detect auth middleware from design content
-                $authMiddleware = "无（基于 user_id 隔离）"
+                # F5: Only replace {auth_middleware_name} when an auth signal exists (no fabrication)
+                $authMiddleware = ""
                 if ($designContent -match "JWT|json.web.token") {
                     $authMiddleware = "JWT"
                 } elseif ($designContent -match "OAuth") {
@@ -263,15 +285,17 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
                     $authMiddleware = "Session"
                 }
 
-                # Perform replacements
-                $rulesContent = $rulesContent -replace '\{auth_middleware_name\}', $authMiddleware
+                if (-not [string]::IsNullOrEmpty($authMiddleware)) {
+                    $rulesContent = $rulesContent -replace '\{auth_middleware_name\}', $authMiddleware
+                }
                 $rulesContent = $rulesContent -replace '\{语言 1\}', $lang
                 $rulesContent = $rulesContent -replace '\{风格指南，如 PEP 8 / ESLint \+ Prettier\}', $style
                 $rulesContent = $rulesContent -replace '\{spaces / tabs\}', $indent
                 $rulesContent = $rulesContent -replace '\{e\.g\., 120\}', '120'
 
                 Set-Content $rulesPath -Value $rulesContent -Encoding UTF8 -NoNewline
-                Write-Host "  [+] RULES.md placeholders auto-filled (lang=$lang, auth=$authMiddleware)" -ForegroundColor Green
+                $authDisplay = if ($authMiddleware) { $authMiddleware } else { "unchanged" }
+                Write-Host "  [+] RULES.md placeholders auto-filled (lang=$lang, auth=$authDisplay)" -ForegroundColor Green
             }
         }
     }
@@ -310,6 +334,8 @@ $ideDetectMap = [ordered]@{
 # All selectable IDE names (order matters for menu numbering)
 $ideNames = @("cursor", "cursor-legacy", "cline", "windsurf", "claude", "gemini", "agents", "antigravity", "kiro")
 
+# F5: Normalize $IDE to lowercase before checking auto/all
+$IDE = $IDE.Trim().ToLower()
 if ($IDE -eq "auto" -or $IDE -eq "all") {
     # Detect which IDEs already have config directories in the target project
     $ideDetectMap = @{
@@ -431,18 +457,32 @@ else {
         }
     }
     else {
-        $ideList = $ideClean -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
+        $ideList = @($ideClean -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+        if ($ideList.Count -eq 0) {
+            Write-Host "  [!] -IDE contains no valid IDE names." -ForegroundColor Red
+            exit 1
+        }
     }
 }
 
-# B2: Warn if MODE_REFERENCE.md version differs from skill.md
+# B2/F4: Compare skill.md version against source MODE_REFERENCE.md, installed .ai/MODE_REFERENCE.md, and source adapters
 $skillMdPath = Join-Path $SkillSource "skill.md"
-$modeRefSrcPath = Join-Path $TemplatesDir "MODE_REFERENCE.md"
-if ((Test-Path $skillMdPath) -and (Test-Path $modeRefSrcPath)) {
+if (Test-Path $skillMdPath) {
     $skillVerMatch = [regex]::Match((Get-Content $skillMdPath -Raw -Encoding UTF8), 'Skill (v\d+\.\d+(?:\.\d+)?)')
-    $mrefVerMatch = [regex]::Match((Get-Content $modeRefSrcPath -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
-    if ($skillVerMatch.Success -and $mrefVerMatch.Success -and $skillVerMatch.Groups[1].Value -ne $mrefVerMatch.Groups[1].Value) {
-        Write-Host "  [!] Version mismatch: skill.md=$($skillVerMatch.Groups[1].Value) vs MODE_REFERENCE.md=$($mrefVerMatch.Groups[1].Value). Run: python tools/adapter_generator.py" -ForegroundColor Yellow
+    if ($skillVerMatch.Success) {
+        $skillVer = $skillVerMatch.Groups[1].Value
+        $verTargets = @((Join-Path $TemplatesDir "MODE_REFERENCE.md"), (Join-Path $AiDir "MODE_REFERENCE.md"))
+        if (Test-Path $AdaptersDir) {
+            Get-ChildItem $AdaptersDir -File | Where-Object { $_.Extension -in ".md", ".mdc" } | ForEach-Object { $verTargets += $_.FullName }
+        }
+        foreach ($vt in $verTargets) {
+            if (Test-Path $vt) {
+                $m = [regex]::Match((Get-Content $vt -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
+                if ($m.Success -and $m.Groups[1].Value -ne $skillVer) {
+                    Write-Host "  [!] Version mismatch: skill.md=$skillVer vs $vt=$($m.Groups[1].Value). Run: python tools/adapter_generator.py" -ForegroundColor Yellow
+                }
+            }
+        }
     }
 }
 
@@ -722,13 +762,18 @@ if [ ! -z "$STAGED_PROD_FILES" ]; then
   fi
 fi
 
-# === 6. v2.0: Optional AIStateValidator check (B2) ===
+# === 6. v2.0: Optional AIStateValidator check (B2 / F4) ===
+# Assumes tools/validators.py is located at repository root; skips with warning if click is not installed
 if [ -f "tools/validators.py" ] && [ -d ".ai" ]; then
   PY_BIN=$(command -v python3 || command -v python || true)
   if [ ! -z "$PY_BIN" ]; then
-    if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
-      echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
-      HAS_ERROR=1
+    if "$PY_BIN" -c "import click" >/dev/null 2>&1; then
+      if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
+        echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
+        HAS_ERROR=1
+      fi
+    else
+      echo "⚠️ [ProjectOrchestrator Linter] Skipping AIStateValidator (python module 'click' not installed)"
     fi
   fi
 fi
