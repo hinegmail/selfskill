@@ -185,69 +185,96 @@ class AdapterGenerator:
                     validation_errors=[],
                 )
             
-            # Generate each adapter
+            # Generate each adapter (stage into temp dir when not dry_run for atomic rollback — B3)
             context = {
                 'version': version,
                 'skill_data': skill_data,
                 'config': self.config,
                 'generation_timestamp': self._get_timestamp(),
             }
-            
-            for platform in target_platforms:
-                try:
-                    output_file = self._generate_adapter(
-                        platform,
-                        context,
-                        dry_run,
-                    )
-                    generated_files[platform] = str(output_file)
-                except Exception as e:
-                    errors.append(f"Failed to generate {platform}: {str(e)}")
-            
-            success = len(errors) == 0
 
-            # Generate MODE_REFERENCE.md for .ai/ directory (full mode templates)
-            if success and not dry_run:
-                try:
-                    mode_ref_path = self._generate_mode_reference(context)
-                    generated_files['mode_reference'] = str(mode_ref_path)
-                except Exception as e:
-                    errors.append(f"Failed to generate MODE_REFERENCE.md: {str(e)}")
-                    success = False
-
-            # Post-generation: validate each generated adapter
+            import shutil
+            import tempfile
             validation_warnings = []
             validation_errors = []  # P0-14: warnings upgraded to errors
-            if success and not dry_run:
-                adapter_validator = AdapterValidator()
-                v2_validator = V2FeatureValidator()
-                for platform, file_path in generated_files.items():
-                    if platform == 'mode_reference':
-                        # Validate MODE_REFERENCE.md with V2FeatureValidator (SSOT carrier)
-                        try:
-                            content = Path(file_path).read_text(encoding='utf-8')
-                            is_valid, verrors = v2_validator.validate(content, file_path)
-                            if not is_valid:
-                                for msg in verrors:
-                                    validation_errors.append(
-                                        f"{platform}/V2FeatureValidator: {msg}"
-                                    )
-                        except Exception as e:
-                            validation_warnings.append(
-                                f"{platform}/V2FeatureValidator: {str(e)}"
-                            )
-                        continue
-                    is_valid, validator_errors = adapter_validator.validate_file(file_path)
-                    if not is_valid:
-                        for vname, verrors in validator_errors.items():
-                            for msg in verrors:
-                                validation_errors.append(
-                                    f"{platform}/{vname}: {msg}"
-                                )
+            orig_output_dir = self.output_dir
 
-            # Post-generation: auto-update SKILL_VERSION.md if it exists
-            if success and not dry_run:
-                self._update_skill_version(version, generated_files)
+            if dry_run:
+                for platform in target_platforms:
+                    try:
+                        output_file = self._generate_adapter(platform, context, True)
+                        generated_files[platform] = str(output_file)
+                    except Exception as e:
+                        errors.append(f"Failed to generate {platform}: {str(e)}")
+                success = len(errors) == 0
+            else:
+                with tempfile.TemporaryDirectory() as staging_str:
+                    staging_dir = Path(staging_str)
+                    self.output_dir = staging_dir
+                    staged_files = {}
+                    try:
+                        for platform in target_platforms:
+                            try:
+                                staged_file = self._generate_adapter(platform, context, False)
+                                staged_files[platform] = staged_file
+                                generated_files[platform] = str(orig_output_dir / staged_file.name)
+                            except Exception as e:
+                                errors.append(f"Failed to generate {platform}: {str(e)}")
+
+                        success = len(errors) == 0
+
+                        # Stage MODE_REFERENCE.md in temp dir
+                        mode_ref_final = None
+                        if success:
+                            try:
+                                mode_ref_content = self.template_engine.render("mode_reference.j2", context)
+                                staged_mode_ref = staging_dir / "MODE_REFERENCE.md"
+                                staged_mode_ref.write_text(mode_ref_content, encoding='utf-8')
+                                staged_files['mode_reference'] = staged_mode_ref
+                                templates_ai_dir = self.template_dir.parent / "ai"
+                                if not templates_ai_dir.exists():
+                                    templates_ai_dir = self.skill_file.parent / "templates" / "ai"
+                                mode_ref_final = templates_ai_dir / "MODE_REFERENCE.md"
+                                generated_files['mode_reference'] = str(mode_ref_final)
+                            except Exception as e:
+                                errors.append(f"Failed to generate MODE_REFERENCE.md: {str(e)}")
+                                success = False
+
+                        # Validate staged outputs BEFORE writing to final output dirs
+                        if success:
+                            adapter_validator = AdapterValidator()
+                            v2_validator = V2FeatureValidator()
+                            for platform, staged_path in staged_files.items():
+                                if platform == 'mode_reference':
+                                    try:
+                                        content = staged_path.read_text(encoding='utf-8')
+                                        is_valid, verrors = v2_validator.validate(content, str(staged_path))
+                                        if not is_valid:
+                                            for msg in verrors:
+                                                validation_errors.append(f"{platform}/V2FeatureValidator: {msg}")
+                                    except Exception as e:
+                                        validation_warnings.append(f"{platform}/V2FeatureValidator: {str(e)}")
+                                    continue
+                                is_valid, validator_errors = adapter_validator.validate_file(str(staged_path))
+                                if not is_valid:
+                                    for vname, verrors in validator_errors.items():
+                                        for msg in verrors:
+                                            validation_errors.append(f"{platform}/{vname}: {msg}")
+
+                        # Commit staged outputs ONLY if zero errors and zero validation_errors
+                        if success and not validation_errors:
+                            orig_output_dir.mkdir(parents=True, exist_ok=True)
+                            for platform, staged_path in staged_files.items():
+                                if platform == 'mode_reference' and mode_ref_final is not None:
+                                    mode_ref_final.parent.mkdir(parents=True, exist_ok=True)
+                                    shutil.copyfile(staged_path, mode_ref_final)
+                                else:
+                                    shutil.copyfile(staged_path, orig_output_dir / staged_path.name)
+                            self._update_skill_version(version, generated_files)
+                        else:
+                            success = False
+                    finally:
+                        self.output_dir = orig_output_dir
 
         except Exception as e:
             errors.append(f"Generation failed: {str(e)}")

@@ -222,6 +222,12 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
         fi
 
         if [[ "$IS_FRESH_TEMPLATE" = true ]]; then
+            # C2: If existing RULES.md differs from source template, back it up before auto-fill
+            if [[ -f "$TEMPLATES_DIR/RULES.md" ]] && ! cmp -s "$RULES_PATH" "$TEMPLATES_DIR/RULES.md"; then
+                backup_file "$RULES_PATH"
+                echo "  *️⃣  RULES.md differs from template, backed up as RULES.md.bak"
+            fi
+
             # Read design.md for tech stack inference (try lowercase then uppercase)
             DESIGN_CONTENT=""
             if [[ -f "$AI_DIR/design.md" ]]; then
@@ -231,6 +237,7 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
             fi
 
             # Only auto-fill if DESIGN.md exists and is NOT an unfilled template
+            # NOTE: Keep these template marker patterns synced with templates/ai/DESIGN.md!
             DESIGN_IS_REAL=false
             if [[ -n "$DESIGN_CONTENT" ]] && ! echo "$DESIGN_CONTENT" | grep -qE '^# 项目名称|\[如 React|\[简述系统整体架构设计|\{项目名称\}|\{待填写\}|\{服务名称\}|\{核心技术选型\}'; then
                 DESIGN_IS_REAL=true
@@ -239,10 +246,14 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
             if [[ "$DESIGN_IS_REAL" = false ]]; then
                 echo "  ⏭️  RULES.md 保留模板占位符（DESIGN.md 尚未填充真实内容，待 Mode 0 填充）"
             else
-                # Heuristic: detect primary language from real design content
-                LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
+                # Heuristic: detect primary language from real design content (NO fabricated Python default)
+                LANG_NAME=""; STYLE=""; INDENT=""
                 if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
                     LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
+                elif echo "$DESIGN_CONTENT" | grep -qE "JavaScript|Node\.js|Express|Next\.js"; then
+                    LANG_NAME="JavaScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
+                elif echo "$DESIGN_CONTENT" | grep -qE "(^|[^A-Za-z])Python([^A-Za-z]|$)|FastAPI|Django|Flask"; then
+                    LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
                 elif echo "$DESIGN_CONTENT" | grep -qE "(^|[^A-Za-z])Go([^A-Za-z]|$)|Golang"; then
                     LANG_NAME="Go"; STYLE="gofmt + go vet"; INDENT="tabs"
                 elif echo "$DESIGN_CONTENT" | grep -q "Rust"; then
@@ -251,26 +262,30 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
                     LANG_NAME="Java"; STYLE="Google Java Style + Checkstyle"; INDENT="4 spaces"
                 fi
 
-                # Heuristic: detect auth middleware from design content
-                AUTH_MW="无（基于 user_id 隔离）"
-                if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
-                    AUTH_MW="JWT"
-                elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
-                    AUTH_MW="OAuth 2.0"
-                elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
-                    AUTH_MW="Session"
+                if [[ -z "$LANG_NAME" ]]; then
+                    echo "  ⏭️  RULES.md 保留模板占位符（DESIGN.md 未匹配已知技术栈，不臆造默认值）"
+                else
+                    # Heuristic: detect auth middleware from design content
+                    AUTH_MW="无（基于 user_id 隔离）"
+                    if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
+                        AUTH_MW="JWT"
+                    elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
+                        AUTH_MW="OAuth 2.0"
+                    elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
+                        AUTH_MW="Session"
+                    fi
+
+                    # Perform replacements (use temp file for macOS compatibility)
+                    sed \
+                        -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
+                        -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
+                        -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
+                        -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
+                        -e "s/{e.g., 120}/120/g" \
+                        "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
+
+                    echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
                 fi
-
-                # Perform replacements (use temp file for macOS compatibility)
-                sed \
-                    -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
-                    -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
-                    -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
-                    -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
-                    -e "s/{e.g., 120}/120/g" \
-                    "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
-
-                echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
             fi
         else
             echo "  ⏭️  RULES.md (已编辑过，跳过自动填充)"
@@ -353,36 +368,45 @@ if [[ "$IDE_LIST" = "auto" || "$IDE_LIST" = "all" ]]; then
         elif [[ "$IDE_INPUT" = "all" ]]; then
             IDES=("${IDE_NAMES[@]}")
         elif [[ "$IDE_INPUT" =~ (^|[[:space:],])0([[:space:],]|$) ]]; then
+            # C1: Reject mixing 0 with other numbers (e.g., 0,1)
+            if ! [[ "$IDE_INPUT" =~ ^[[:space:]]*0[[:space:]]*$ ]]; then
+                echo "  ❌ 无效菜单选择: '$IDE_INPUT'（0 不可与其他编号混用）"
+                exit 1
+            fi
             IDES=("agents")
             echo "  Installing AGENTS.md (universal format for any IDE)."
         else
-            # Parse number selections
+            # Parse number selections — reject any invalid/out-of-range token (C1)
             IDES=()
-            # Split by comma or space
             IFS=', ' read -ra NUMS <<< "$IDE_INPUT"
             for n in "${NUMS[@]}"; do
-                if [[ "$n" =~ ^[0-9]+$ ]]; then
-                    idx=$((n - 1))
-                    if [[ $idx -ge 0 && $idx -lt ${#IDE_NAMES[@]} ]]; then
-                        IDES+=("${IDE_NAMES[$idx]}")
-                    fi
-                fi
-            done
-            if [[ ${#IDES[@]} -eq 0 ]]; then
-                echo "  ⚠️  无有效选择。请使用 -i <IDE列表> 显式指定。"
-                if [[ ${#DETECTED_IDES[@]} -gt 0 ]]; then
-                    IDES=("${DETECTED_IDES[@]}")
-                else
+                [[ -z "$n" ]] && continue
+                if ! [[ "$n" =~ ^[0-9]+$ ]]; then
+                    echo "  ❌ 无效菜单项: '$n'"
                     exit 1
                 fi
+                idx=$((n - 1))
+                if [[ $idx -lt 0 || $idx -ge ${#IDE_NAMES[@]} ]]; then
+                    echo "  ❌ 菜单编号越界: '$n'（允许范围: 1-${#IDE_NAMES[@]} 或 0）"
+                    exit 1
+                fi
+                IDES+=("${IDE_NAMES[$idx]}")
+            done
+            if [[ ${#IDES[@]} -eq 0 ]]; then
+                echo "  ❌ 无有效选择。请使用 -i <IDE列表> 显式指定。"
+                exit 1
             fi
         fi
     fi
 else
-    # User explicitly specified IDE list
-    # Handle "other"/"agents"/"skill"
-    if [[ "$IDE_LIST" = "other" || "$IDE_LIST" = "agents" || "$IDE_LIST" = "skill" ]]; then
-        if [[ "$IDE_LIST" = "skill" ]]; then
+    # User explicitly specified IDE list — reject empty (C1) and normalize case
+    IDE_LIST_CLEAN=$(echo "$IDE_LIST" | xargs | tr '[:upper:]' '[:lower:]')
+    if [[ -z "$IDE_LIST_CLEAN" ]]; then
+        echo "  ❌ -i/--ide 参数不能为空。请指定如: ./init.sh -i cursor,cline 或 -i all"
+        exit 1
+    fi
+    if [[ "$IDE_LIST_CLEAN" = "other" || "$IDE_LIST_CLEAN" = "agents" || "$IDE_LIST_CLEAN" = "skill" ]]; then
+        if [[ "$IDE_LIST_CLEAN" = "skill" ]]; then
             IDES=("other")
             echo "  Copying skill.md to project root."
         else
@@ -390,7 +414,16 @@ else
             echo "  Installing AGENTS.md (universal format for any IDE)."
         fi
     else
-        IFS=',' read -ra IDES <<< "$IDE_LIST"
+        IFS=',' read -ra IDES <<< "$IDE_LIST_CLEAN"
+    fi
+fi
+
+# B2: Warn if MODE_REFERENCE.md or adapters version differs from skill.md
+if [[ -f "$SKILL_SOURCE/skill.md" && -f "$TEMPLATES_DIR/MODE_REFERENCE.md" ]]; then
+    SKILL_VER=$(grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" | head -n 1 | sed 's/Skill //')
+    MREF_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$TEMPLATES_DIR/MODE_REFERENCE.md" | head -n 1 | sed 's/Version\*\*: //')
+    if [[ -n "$SKILL_VER" && -n "$MREF_VER" && "$SKILL_VER" != "$MREF_VER" ]]; then
+        echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs MODE_REFERENCE.md=$MREF_VER. Run: python tools/adapter_generator.py"
     fi
 fi
 
@@ -703,6 +736,17 @@ if [ ! -z "$STAGED_PROD_FILES" ]; then
     echo "$MOCK_HITS" | head -n 5
     echo "Remove mock data and connect to the real DB/API (or render an Empty State). Use '"'"'# allow-mock'"'"' only if explicitly authorized."
     HAS_ERROR=1
+  fi
+fi
+
+# === 6. v2.0: Optional AIStateValidator check (B2) ===
+if [ -f "tools/validators.py" ] && [ -d ".ai" ]; then
+  PY_BIN=$(command -v python3 || command -v python || true)
+  if [ ! -z "$PY_BIN" ]; then
+    if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
+      echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
+      HAS_ERROR=1
+    fi
   fi
 fi
 

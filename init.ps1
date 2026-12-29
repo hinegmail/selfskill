@@ -216,42 +216,63 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
             }
         }
 
+        # C2: Back up RULES.md if it differs from source template before auto-fill
+        $rulesTemplatePath = Join-Path $TemplatesDir "RULES.md"
+        if (Test-Path $rulesTemplatePath) {
+            $tplRaw = Get-Content $rulesTemplatePath -Raw -Encoding UTF8
+            if ($rulesContent -ne $tplRaw) {
+                Backup-File $rulesPath
+                Write-Host "  [*] RULES.md differs from template, backed up as RULES.md.bak" -ForegroundColor Green
+            }
+        }
+
         # Only auto-fill if DESIGN.md exists and is NOT an unfilled template
+        # NOTE: Keep these template marker patterns synced with templates/ai/DESIGN.md!
         $designIsReal = (-not [string]::IsNullOrWhiteSpace($designContent)) -and -not ($designContent -match '(?m)^# 项目名称|\[如 React|\[简述系统整体架构设计|\{项目名称\}|\{待填写\}|\{服务名称\}|\{核心技术选型\}')
         if (-not $designIsReal) {
             Write-Host "  [=] RULES.md kept template placeholders (DESIGN.md not filled yet, wait for Mode 0)" -ForegroundColor Yellow
         }
         else {
-        $lang = "Python"; $style = "PEP 8 + mypy 类型检查"; $indent = "4 spaces"
-        if ($designContent -match "TypeScript|React|Vue|Angular") {
-            $lang = "TypeScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
-        } elseif ($designContent -match "(?m)\bGo\b|Golang") {
-            $lang = "Go"; $style = "gofmt + go vet"; $indent = "tabs"
-        } elseif ($designContent -match "Rust") {
-            $lang = "Rust"; $style = "rustfmt + clippy"; $indent = "4 spaces"
-        } elseif ($designContent -match "\bJava\b|\bSpring\b") {
-            $lang = "Java"; $style = "Google Java Style + Checkstyle"; $indent = "4 spaces"
-        }
+            # Heuristic: detect primary language from real design content (NO fabricated Python default)
+            $lang = ""; $style = ""; $indent = ""
+            if ($designContent -match "TypeScript|React|Vue|Angular") {
+                $lang = "TypeScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
+            } elseif ($designContent -match "JavaScript|Node\.js|Express|Next\.js") {
+                $lang = "JavaScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
+            } elseif ($designContent -match "\bPython\b|FastAPI|Django|Flask") {
+                $lang = "Python"; $style = "PEP 8 + mypy 类型检查"; $indent = "4 spaces"
+            } elseif ($designContent -match "(?m)\bGo\b|Golang") {
+                $lang = "Go"; $style = "gofmt + go vet"; $indent = "tabs"
+            } elseif ($designContent -match "Rust") {
+                $lang = "Rust"; $style = "rustfmt + clippy"; $indent = "4 spaces"
+            } elseif ($designContent -match "\bJava\b|\bSpring\b") {
+                $lang = "Java"; $style = "Google Java Style + Checkstyle"; $indent = "4 spaces"
+            }
 
-        # Heuristic: detect auth middleware from design content
-        $authMiddleware = "无（基于 user_id 隔离）"
-        if ($designContent -match "JWT|json.web.token") {
-            $authMiddleware = "JWT"
-        } elseif ($designContent -match "OAuth") {
-            $authMiddleware = "OAuth 2.0"
-        } elseif ($designContent -match "Session|session.based") {
-            $authMiddleware = "Session"
-        }
+            if ([string]::IsNullOrEmpty($lang)) {
+                Write-Host "  [=] RULES.md kept template placeholders (DESIGN.md matched no known tech stack)" -ForegroundColor Yellow
+            }
+            else {
+                # Heuristic: detect auth middleware from design content
+                $authMiddleware = "无（基于 user_id 隔离）"
+                if ($designContent -match "JWT|json.web.token") {
+                    $authMiddleware = "JWT"
+                } elseif ($designContent -match "OAuth") {
+                    $authMiddleware = "OAuth 2.0"
+                } elseif ($designContent -match "Session|session.based") {
+                    $authMiddleware = "Session"
+                }
 
-        # Perform replacements
-        $rulesContent = $rulesContent -replace '\{auth_middleware_name\}', $authMiddleware
-        $rulesContent = $rulesContent -replace '\{语言 1\}', $lang
-        $rulesContent = $rulesContent -replace '\{风格指南，如 PEP 8 / ESLint \+ Prettier\}', $style
-        $rulesContent = $rulesContent -replace '\{spaces / tabs\}', $indent
-        $rulesContent = $rulesContent -replace '\{e\.g\., 120\}', '120'
+                # Perform replacements
+                $rulesContent = $rulesContent -replace '\{auth_middleware_name\}', $authMiddleware
+                $rulesContent = $rulesContent -replace '\{语言 1\}', $lang
+                $rulesContent = $rulesContent -replace '\{风格指南，如 PEP 8 / ESLint \+ Prettier\}', $style
+                $rulesContent = $rulesContent -replace '\{spaces / tabs\}', $indent
+                $rulesContent = $rulesContent -replace '\{e\.g\., 120\}', '120'
 
-        Set-Content $rulesPath -Value $rulesContent -Encoding UTF8 -NoNewline
-        Write-Host "  [+] RULES.md placeholders auto-filled (lang=$lang, auth=$authMiddleware)" -ForegroundColor Green
+                Set-Content $rulesPath -Value $rulesContent -Encoding UTF8 -NoNewline
+                Write-Host "  [+] RULES.md placeholders auto-filled (lang=$lang, auth=$authMiddleware)" -ForegroundColor Green
+            }
         }
     }
 }
@@ -360,35 +381,46 @@ if ($IDE -eq "auto" -or $IDE -eq "all") {
             $ideList = $ideNames
         }
         elseif ($ideInput -match '(^|[, ]+)0([, ]+|$)') {
+            # C1: Reject mixing 0 with other numbers (e.g., 0,1)
+            if ($ideInput -notmatch '^\s*0\s*$') {
+                Write-Host "  [!] Invalid menu selection: '$ideInput' (0 cannot be combined with other numbers)" -ForegroundColor Red
+                exit 1
+            }
             $ideList = @("agents")
             Write-Host "  Installing AGENTS.md (universal format for any IDE)." -ForegroundColor Cyan
         }
         else {
-            # Parse number selections
+            # Parse number selections — reject any invalid/out-of-range token (C1)
             $ideList = @()
-            $nums = $ideInput -split "[,\s]+" | Where-Object { $_ -match '^\d+$' }
-            foreach ($n in $nums) {
-                $idx = [int]$n - 1
-                if ($idx -ge 0 -and $idx -lt $ideNames.Count) {
-                    $ideList += $ideNames[$idx]
-                }
-            }
-            if ($ideList.Count -eq 0) {
-                Write-Host "  [!] No valid selection. Please specify with -IDE <list>." -ForegroundColor Yellow
-                if ($detectedIdes.Count -gt 0) {
-                    $ideList = $detectedIdes
-                } else {
+            $tokens = $ideInput -split "[,\s]+" | Where-Object { $_ -ne "" }
+            foreach ($n in $tokens) {
+                if ($n -notmatch '^\d+$') {
+                    Write-Host "  [!] Invalid menu item: '$n'" -ForegroundColor Red
                     exit 1
                 }
+                $idx = [int]$n - 1
+                if ($idx -lt 0 -or $idx -ge $ideNames.Count) {
+                    Write-Host "  [!] Menu number out of range: '$n' (allowed: 1-$($ideNames.Count) or 0)" -ForegroundColor Red
+                    exit 1
+                }
+                $ideList += $ideNames[$idx]
+            }
+            if ($ideList.Count -eq 0) {
+                Write-Host "  [!] No valid selection. Please specify with -IDE <list>." -ForegroundColor Red
+                exit 1
             }
         }
     }
 }
 else {
-    # User explicitly specified IDE list
-    # Handle "other" or "agents" as a special value to install AGENTS.md (universal format)
-    if ($IDE -eq "other" -or $IDE -eq "agents" -or $IDE -eq "skill") {
-        if ($IDE -eq "skill") {
+    # User explicitly specified IDE list — reject empty (C1) and normalize case
+    $ideClean = $IDE.Trim().ToLower()
+    if ([string]::IsNullOrWhiteSpace($ideClean)) {
+        Write-Host "  [!] -IDE cannot be empty. Specify e.g.: .\init.ps1 -IDE cursor,cline or -IDE all" -ForegroundColor Red
+        exit 1
+    }
+    if ($ideClean -eq "other" -or $ideClean -eq "agents" -or $ideClean -eq "skill") {
+        if ($ideClean -eq "skill") {
             # Legacy: skill mode copies skill.md to project root
             $ideList = @("other")
             Write-Host "  Copying skill.md to project root." -ForegroundColor Cyan
@@ -399,7 +431,18 @@ else {
         }
     }
     else {
-        $ideList = $IDE -split "," | ForEach-Object { $_.Trim() }
+        $ideList = $ideClean -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
+    }
+}
+
+# B2: Warn if MODE_REFERENCE.md version differs from skill.md
+$skillMdPath = Join-Path $SkillSource "skill.md"
+$modeRefSrcPath = Join-Path $TemplatesDir "MODE_REFERENCE.md"
+if ((Test-Path $skillMdPath) -and (Test-Path $modeRefSrcPath)) {
+    $skillVerMatch = [regex]::Match((Get-Content $skillMdPath -Raw -Encoding UTF8), 'Skill (v\d+\.\d+(?:\.\d+)?)')
+    $mrefVerMatch = [regex]::Match((Get-Content $modeRefSrcPath -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
+    if ($skillVerMatch.Success -and $mrefVerMatch.Success -and $skillVerMatch.Groups[1].Value -ne $mrefVerMatch.Groups[1].Value) {
+        Write-Host "  [!] Version mismatch: skill.md=$($skillVerMatch.Groups[1].Value) vs MODE_REFERENCE.md=$($mrefVerMatch.Groups[1].Value). Run: python tools/adapter_generator.py" -ForegroundColor Yellow
     }
 }
 
@@ -676,6 +719,17 @@ if [ ! -z "$STAGED_PROD_FILES" ]; then
     echo "$MOCK_HITS" | head -n 5
     echo "Remove mock data and connect to the real DB/API (or render an Empty State). Use '# allow-mock' only if explicitly authorized."
     HAS_ERROR=1
+  fi
+fi
+
+# === 6. v2.0: Optional AIStateValidator check (B2) ===
+if [ -f "tools/validators.py" ] && [ -d ".ai" ]; then
+  PY_BIN=$(command -v python3 || command -v python || true)
+  if [ ! -z "$PY_BIN" ]; then
+    if ! "$PY_BIN" tools/validators.py validate-ai-dir .ai; then
+      echo "❌ [ProjectOrchestrator Linter] AIStateValidator FAILED"
+      HAS_ERROR=1
+    fi
   fi
 fi
 

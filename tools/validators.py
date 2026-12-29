@@ -367,58 +367,132 @@ class AdapterValidator:
 
 
 class AIStateValidator(BaseValidator):
-    """Validates .ai/ state file consistency (P0-15)."""
+    """Validates .ai/ state file consistency (P0-15 / B1)."""
+
+    VALID_MODES = {'0', '1', '2', '3', '4', '4.5', '5', '6', '6.5', 'NONE'}
+    VALID_CONTRACT_STATUSES = {'DRAFT', 'APPROVED'}
+
+    @staticmethod
+    def _strip_html_comments(text: str) -> str:
+        return re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
+
+    @classmethod
+    def _extract_mode_token(cls, content: str) -> Tuple[bool, Optional[str], Optional[str]]:
+        """Return (field_found, valid_mode_or_none, raw_value)."""
+        match = re.search(r'(?:当前模式|current_mode)[^:\n]*:\s*([^\n]+)', content, re.IGNORECASE)
+        if not match:
+            return False, None, None
+        raw = match.group(1).strip()
+        clean = cls._strip_html_comments(raw).strip()
+        if re.match(r'^NONE\b', clean, re.IGNORECASE):
+            return True, 'NONE', clean
+        m_num = re.match(r'^Mode\s+(\d+(?:\.\d+)?)\b', clean, re.IGNORECASE)
+        if m_num and m_num.group(1) in cls.VALID_MODES:
+            return True, m_num.group(1), clean
+        return True, None, clean
 
     @staticmethod
     def _extract_mode_number(content: str) -> Optional[str]:
-        match = re.search(r'(?:当前模式|current_mode)[^\n]*?(Mode\s+\d+(?:\.\d+)?)', content, re.IGNORECASE)
-        return match.group(1) if match else None
+        found, mode, _ = AIStateValidator._extract_mode_token(content)
+        if not found or mode is None:
+            return None
+        return 'NONE' if mode == 'NONE' else f"Mode {mode}"
+
+    @classmethod
+    def _extract_contract_status(cls, content: str) -> Tuple[bool, Optional[str], Optional[str]]:
+        match = re.search(r'(?:契约状态|contract_status|契约批准|contract_approved)[^:\n]*:\s*([^\n]+)', content, re.IGNORECASE)
+        if not match:
+            return False, None, None
+        clean = cls._strip_html_comments(match.group(1)).strip()
+        token = clean.split()[0].upper() if clean else ''
+        if token in cls.VALID_CONTRACT_STATUSES:
+            return True, token, clean
+        return True, None, clean
+
+    @staticmethod
+    def _strip_contract_section(content: str) -> str:
+        # Remove ## 📝 冻结开工契约 ... until next ## heading
+        return re.sub(r'##\s*[^\n]*冻结开工契约.*?(?=\n##\s|\Z)', '', content, flags=re.DOTALL)
+
+    @staticmethod
+    def _extract_active_task_ids(content: str) -> List[str]:
+        return re.findall(r'^\*\s*\*\*(?:Task ID|任务 ID)\*\*:\s*([^\n]+)', content, re.MULTILINE)
 
     def validate(self, content: str, file_path: str) -> Tuple[bool, List[str]]:
-        """
-        Validate .ai/ state files for consistency.
-
-        Checks:
-        - NEXT.md: has current_mode field, has contract_status/契约批准 field
-        - STATUS.md: has current_mode field, TL;DR is not template placeholder
-        - TEST_LOG.md: entries have Exit Code field and latest entry did not fail unrecovered
-        """
-        errors = []
+        """Validate a single .ai/ state file (NEXT.md, STATUS.md, or TEST_LOG.md)."""
+        errors: List[str] = []
         fname = Path(file_path).name
 
         if fname == 'NEXT.md':
-            if '当前模式' not in content and 'current_mode' not in content.lower():
+            mode_found, mode_val, mode_raw = self._extract_mode_token(content)
+            if not mode_found:
                 errors.append("NEXT.md missing '当前模式' (current_mode) field — required for state persistence")
-            if ('契约状态' not in content and 'contract_status' not in content.lower()
-                    and '契约批准' not in content and 'contract_approved' not in content.lower()):
+            elif mode_val is None:
+                errors.append(f"NEXT.md invalid '当前模式' value: '{mode_raw}' (allowed: {sorted(self.VALID_MODES)})")
+
+            cs_found, cs_val, cs_raw = self._extract_contract_status(content)
+            if not cs_found:
                 errors.append("NEXT.md missing '契约状态' (contract_status) field — required for Mode 2 gate")
+            elif cs_val is None:
+                errors.append(f"NEXT.md invalid '契约状态' value: '{cs_raw}' (allowed: DRAFT, APPROVED)")
+
+            # Cross-check mode vs contract_status: Mode >= 3 requires APPROVED
+            if mode_val in {'3', '4', '4.5', '5'} and cs_val == 'DRAFT':
+                errors.append(f"NEXT.md mode Mode {mode_val} requires contract_status APPROVED (got DRAFT)")
+
+            # Single active task check
+            task_headers = self._extract_active_task_ids(content)
+            if len(task_headers) > 1:
+                errors.append(f"NEXT.md contains multiple active Task ID headers ({len(task_headers)})")
+
+            # Placeholder check outside contract exclusion zone
+            outside_contract = self._strip_contract_section(self._strip_html_comments(content))
+            if '{待' in outside_contract:
+                errors.append("NEXT.md contains unresolved '{待' placeholder outside contract exclusion zone")
 
         elif fname == 'STATUS.md':
-            if '当前模式' not in content and 'current_mode' not in content.lower():
+            mode_found, mode_val, mode_raw = self._extract_mode_token(content)
+            if not mode_found:
                 errors.append("STATUS.md missing '当前模式' (current_mode) field — required for state persistence")
+            elif mode_val is None:
+                errors.append(f"STATUS.md invalid '当前模式' value: '{mode_raw}' (allowed: {sorted(self.VALID_MODES)})")
+
             tldr_match = re.search(r'## TL;DR\s*\n>?\s*(.+?)(?:\n\n|\n---)', content, re.DOTALL)
             if tldr_match:
                 tldr_text = tldr_match.group(1).strip()
-                if tldr_text.startswith('{') and '待' in tldr_text:
+                if tldr_text.startswith('{') and ('待' in tldr_text or '一句话' in tldr_text):
                     errors.append("STATUS.md TL;DR is still a template placeholder — Mode 0 should fill it")
 
+            # Core metrics placeholder check
+            if re.search(r'\{待更新\}|\{待AI', content):
+                errors.append("STATUS.md contains unresolved Core Metrics placeholder ({待更新} / {待AI...})")
+
         elif fname == 'TEST_LOG.md':
-            entries = list(re.finditer(r'## \[.+?\] Task .+?: .+?', content))
-            if entries:
-                for idx_e, match in enumerate(entries):
-                    start = match.start()
-                    end = entries[idx_e + 1].start() if idx_e + 1 < len(entries) else len(content)
-                    block = content[start:end]
-                    if 'Exit Code' not in block:
-                        errors.append(f"TEST_LOG.md entry '{match.group(0)[:50]}...' missing 'Exit Code' field")
-                        break
-                    if idx_e == 0:
-                        # Latest entry (newest-first): reject non-zero Exit Code unless retest passed with 0
-                        ec_match = re.search(r'Exit Code\**:\s*([0-9]+)', block)
-                        retest_match = re.search(r'复测 Exit Code\**:\s*([0-9]+)', block)
-                        if ec_match and ec_match.group(1) != '0':
-                            if not (retest_match and retest_match.group(1) == '0'):
-                                errors.append(f"TEST_LOG.md latest entry has non-zero Exit Code: {ec_match.group(1)}")
+            cleaned = self._strip_html_comments(content)
+            headings = list(re.finditer(r'^##\s+.+$', cleaned, re.MULTILINE))
+            entry_pattern = re.compile(r'^##\s+\[.+?\]\s+Task\s+[^\s:]+:\s+.+$')
+            for idx_e, match in enumerate(headings):
+                heading_line = match.group(0).strip()
+                if not entry_pattern.match(heading_line):
+                    errors.append(f"TEST_LOG.md malformed entry heading: '{heading_line}'")
+                    continue
+                start = match.start()
+                end = headings[idx_e + 1].start() if idx_e + 1 < len(headings) else len(cleaned)
+                block = cleaned[start:end]
+                ec_match = re.search(r'(?<!复测 )Exit Code\**\s*:\s*(\S+)', block)
+                if not ec_match:
+                    errors.append(f"TEST_LOG.md entry '{heading_line[:50]}...' missing 'Exit Code' field")
+                    continue
+                ec_token = ec_match.group(1).strip()
+                if not re.match(r'^-?\d+$', ec_token):
+                    errors.append(f"TEST_LOG.md entry has non-integer Exit Code: '{ec_token}'")
+                    continue
+                if idx_e == 0 and ec_token != '0':
+                    # Retest exemption must be in the same entry block and strictly AFTER Exit Code
+                    after_ec = block[ec_match.end():]
+                    retest_match = re.search(r'复测 Exit Code\**\s*:\s*(\S+)', after_ec)
+                    if not (retest_match and retest_match.group(1).strip() == '0'):
+                        errors.append(f"TEST_LOG.md latest entry has non-zero Exit Code: {ec_token}")
 
         return len(errors) == 0, errors
 
@@ -430,8 +504,8 @@ class AIStateValidator(BaseValidator):
         if not target_dir.exists() or not target_dir.is_dir():
             return False, [f"Directory not found: {ai_dir}"]
 
-        # Require core state files (reject empty directories)
-        for required in ('NEXT.md', 'STATUS.md'):
+        # Require NEXT.md, STATUS.md, AND TEST_LOG.md (all 3 modes include TEST_LOG.md)
+        for required in ('NEXT.md', 'STATUS.md', 'TEST_LOG.md'):
             if not (target_dir / required).exists():
                 errors.append(f"Missing required state file: {required}")
 
@@ -446,13 +520,31 @@ class AIStateValidator(BaseValidator):
                     errors.extend(file_errors)
 
         # Cross-file check: NEXT.md and STATUS.md mode must agree
+        next_mode_val = None
         if 'NEXT.md' in contents and 'STATUS.md' in contents:
-            next_mode = self._extract_mode_number(contents['NEXT.md'])
-            status_mode = self._extract_mode_number(contents['STATUS.md'])
-            if next_mode and status_mode and next_mode.lower() != status_mode.lower():
+            _, next_mode_val, _ = self._extract_mode_token(contents['NEXT.md'])
+            _, status_mode_val, _ = self._extract_mode_token(contents['STATUS.md'])
+            if next_mode_val and status_mode_val and next_mode_val != status_mode_val:
                 errors.append(
-                    f"Mode mismatch between NEXT.md ({next_mode}) and STATUS.md ({status_mode})"
+                    f"Mode mismatch between NEXT.md ({next_mode_val}) and STATUS.md ({status_mode_val})"
                 )
+
+        # Cross-file check: if TASKS.md exists and not NONE idle state, active task must exist and not be [x]
+        tasks_path = target_dir / 'TASKS.md'
+        if tasks_path.exists() and 'NEXT.md' in contents and next_mode_val != 'NONE':
+            tasks_content = tasks_path.read_text(encoding='utf-8')
+            next_text = contents['NEXT.md']
+            if 'no active task' not in next_text.lower():
+                task_headers = self._extract_active_task_ids(next_text)
+                if len(task_headers) == 1:
+                    raw_tid = task_headers[0].strip()
+                    tid_match = re.search(r'(Task\s+[0-9a-zA-Z]+[.-][0-9a-zA-Z]+)', raw_tid)
+                    if tid_match:
+                        tid = tid_match.group(1)
+                        if not re.search(re.escape(tid), tasks_content):
+                            errors.append(f"Active task '{tid}' in NEXT.md not found in TASKS.md")
+                        elif re.search(r'\[x\]\s*' + re.escape(tid), tasks_content):
+                            errors.append(f"Active task '{tid}' in NEXT.md is already marked [x] in TASKS.md")
 
         return len(errors) == 0, errors
 

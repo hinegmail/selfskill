@@ -1,4 +1,4 @@
-﻿# 进化提案 (EVOLUTION PROPOSALS)
+# 进化提案 (EVOLUTION PROPOSALS)
 
 > 记录对 RULES.md、DESIGN.md、TASKS.md 结构、或 Skill 本身的改进提案。
 > AI 可提出提案，但重大变更必须经用户审批后才能应用。
@@ -31,9 +31,6 @@
 ```
 {exact replacement text}
 ```
-
-### 目标文件
-{.ai/{file}.md}
 
 ### 预期收益
 {采纳后的改善}

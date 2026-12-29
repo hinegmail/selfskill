@@ -406,6 +406,22 @@ You must not:
         assert result.success is False
         assert len(result.validation_errors) > 0
 
+    # [B3] Failed validation rolls back / never writes broken file to output_dir
+    def test_b3_failed_validation_rolls_back_no_broken_file_written(self, test_environment):
+        broken_template = Path(test_environment['template_dir'], 'platforms', 'claude.j2')
+        broken_template.write_text("# Broken\n```python\nprint('unclosed')\n", encoding='utf-8')
+        out_claude = Path(test_environment['output_dir'], 'CLAUDE.md')
+        out_claude.write_text("# Old Good Adapter v2.0\n", encoding='utf-8')
+        generator = AdapterGenerator(
+            skill_file=test_environment['skill_file'],
+            template_dir=test_environment['template_dir'],
+            output_dir=test_environment['output_dir'],
+        )
+        result = generator.generate(platforms=['claude'])
+        assert result.success is False
+        assert len(result.validation_errors) > 0
+        assert out_claude.read_text(encoding='utf-8') == "# Old Good Adapter v2.0\n"
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v', '--cov=adapter_generator'])

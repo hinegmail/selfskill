@@ -101,19 +101,34 @@ If a conflict affects implementation decisions, **stop and ask for user confirma
 
 You must follow these modes sequentially unless the user explicitly requests a specific mode. Do not skip modes. Do not jump from implementation to the next task.
 
+### Short-Command State Routing Table (短指令状态判定表)
+
+**Before interpreting ANY short user command** (e.g., `"确认"`, `"批准"`, `"继续"`, `"收口"`, `"测试通过"`), a new session **MUST** first read `.ai/NEXT.md` (`当前模式` + `契约状态`) and `.ai/STATUS.md` (`current_mode`), then route strictly by this table:
+
+| Current Persisted State (`NEXT.md` / `STATUS.md`) | User Short Command | Required Routing |
+|---|---|---|
+| `Mode 1 (CONTEXT_AUDIT)` | `"确认"` / `"继续"` | Enter **Mode 2 (Task Planning)** |
+| `Mode 2 (AWAITING_APPROVAL)` + `contract_status: DRAFT` | `"确认"` / `"批准"` | Set `contract_status: APPROVED` + `current_mode: Mode 3 (IN_PROGRESS)`, enter **Mode 3** |
+| `Mode 3 (AWAITING_VERIFICATION)` | `"测试通过"` / `"收口"` | Verify `.ai/TEST_LOG.md` has real Exit Code `0` for current task first; if missing, refuse Mode 5 and require Mode 4 |
+| `Mode 3 (AWAITING_VERIFICATION)` | `"确认"` | **Ambiguous** — MUST ask user to clarify (`"运行测试"` vs `"需要修改"`). NEVER guess |
+| `Mode 4 (PASSED)` | `"收口"` / `"测试通过"` | Enter **Mode 5 (Phase Closeout)** |
+| `Mode 4 (VALIDATING)` or `Mode 4 (FAILED)` | `"收口"` / `"测试通过"` | **Refuse Mode 5** and report incomplete/failed validation |
+| `current_mode` missing, unparseable, or `NEXT.md` ≠ `STATUS.md` | Any | **Halt in Mode 1**, report the inconsistency; NEVER infer mode from chat memory |
+| `NONE` (`no active task`) | `"继续"` | Report all tasks completed; ask user for next task or Mode 6 evolution |
+
 ### ⚠️ Pre-Flight Check (预检 — 在所有模式之前执行，不可跳过)
 
 **Before entering any mode (including Mode 0 or Mode 1), you MUST perform this check FIRST:**
 
-1. Read `.ai/STATUS.md` (first 10 lines). If `.ai/STEERING.md` exists, read its first 10 lines as well (**Micro Mode**: `.ai/STEERING.md` and `.ai/TASKS.md` do not exist — skip reading `STEERING.md`).
-2. Scan for template placeholder patterns: `{待`, `0 / 0 任务`, `项目名称` as literal text, `{待填写}`, `{待提取}`, `[Milestone 1]` with no real name, `{auth_middleware_name}`, `{语言`, `{spaces`, `{e.g.`. Scan across `STATUS.md`, `NEXT.md`, and (if present) `STEERING.md` and `RULES.md`.
+1. Read `.ai/STATUS.md` (first 15 lines). If `.ai/STEERING.md` exists, read its first 10 lines as well (**Micro Mode**: `.ai/STEERING.md` and `.ai/TASKS.md` do not exist — skip reading `STEERING.md`).
+2. Scan for template placeholder patterns: `{待`, `0 / 0 任务`, `项目名称` as literal text, `{待填写}`, `{待提取}`, `[Milestone 1]` with no real name. Scan across `STATUS.md`, `NEXT.md`, and (if present) `STEERING.md`.
    **Exclusion zones** (do NOT flag these as placeholders):
    - `NEXT.md` **§冻结开工契约** section: `{待 Mode 2 填入}` patterns are expected in the empty contract card written by Mode 5. These are NOT initialization placeholders.
    - `STATUS.md` **§审计台账 (Audit Trail)** table: `{待结项填充}` is an expected empty-table placeholder.
-   - `NEXT.md` **§状态流转记录** checkboxes: `[ ]` items are expected uncompleted mode trackers.
-   Only flag placeholders in STATUS.md core metrics, STEERING.md project identity, RULES.md coding conventions, and NEXT.md active task header (Task ID / Title / Phase fields).
+   - **`RULES.md` non-hijack rule**: Unfilled placeholders in `.ai/RULES.md` (`{auth_middleware_name}`, `{语言 1}`, `{spaces / tabs}`, `{e.g., 120}`) emit a **warning only** and do **NOT** hijack into Mode 0.
+   Only flag placeholders in `STATUS.md` core metrics, `STATUS.md` TL;DR, `STEERING.md` project identity, and `NEXT.md` active task header (`Task ID` / `Title` / `Phase` fields).
 3. **If ANY placeholder is found** (excluding the zones above) → Immediately enter **Mode 0: Initialization** (auto-extraction). Do NOT proceed to Mode 1 or any other mode. Do NOT output an audit report. Do NOT ask "what would you like to do?" — just execute Mode 0 auto-extraction directly.
-   **Mode 0 must clear** all flagged placeholders (`STATUS.md` core metrics, `STATUS.md` TL;DR `**最后更新**: {待更新}` → current ISO-8601 date, `STEERING.md` project identity, `RULES.md` coding conventions, and `NEXT.md` active task header) and clear `{待结项填充}` from the `STATUS.md` audit trail (leaving only the table header). Mode 0 leaves the `NEXT.md` contract zone as `{待 Mode 2 填入}` (expected until Mode 2 runs).
+   **Mode 0 must clear** all flagged placeholders (`STATUS.md` core metrics including `* **更新时间**: {待更新}` and `* **上次全局审计时间**: {待AI审计更新}`, `STATUS.md` TL;DR `**最后更新**: {YYYY-MM-DD}`, `STEERING.md` project identity, and `NEXT.md` active task header) and clear `{待结项填充}` from the `STATUS.md` audit trail (leaving only the table header). Mode 0 leaves the `NEXT.md` contract zone as `{待 Mode 2 填入}` (expected until Mode 2 runs).
 4. **If NO placeholders found** → Continue to the normal mode flow below.
 
 > This check is **mandatory and non-negotiable**. It must run every time a conversation starts, before anything else. If you skip this check, all downstream modes will operate on empty/template data and produce incorrect results.
@@ -122,12 +137,12 @@ You must follow these modes sequentially unless the user explicitly requests a s
 
 **Trigger**: Any of the following:
 - `.ai/STATUS.md` or `.ai/NEXT.md` is **missing**
-- `.ai/STATUS.md` or `.ai/STEERING.md` contains **template placeholders** (detect by scanning for: `{待`, `{待AI`, `{待填写`, `{待更新`, `{待提取`, `[Milestone 1]` with `(未开始)`, `0 / 0 任务`, `项目名称` as literal text)
+- `.ai/STATUS.md` or `.ai/STEERING.md` contains **template placeholders** outside the Pre-Flight exclusion zones (do NOT trigger on `NEXT.md §冻结开工契约 {待 Mode 2 填入}`, `STATUS.md §审计台账 {待结项填充}`, or `RULES.md` placeholders)
 - User says "启动项目 / 初始化项目 / setup / initialize / init"
 
 **Actions**:
 1. Read `.ai/requirements.md`, `.ai/DESIGN.md`, `.ai/TASKS.md` (if they exist).
-2. **Placeholder Detection Scan**: For each `.ai/` runtime file (STATUS.md, STEERING.md, NEXT.md, TASKS.md), scan its content for template placeholder patterns. Classify each file as:
+2. **Placeholder Detection Scan**: For each `.ai/` runtime file (`STATUS.md`, `STEERING.md`, `NEXT.md`, `TASKS.md`), scan its content for template placeholder patterns **excluding the Pre-Flight exclusion zones** (`NEXT.md §冻结开工契约 {待 Mode 2 填入}` and `STATUS.md §审计台账 {待结项填充}`). Classify each file as:
    - **✅ Populated** — contains real project data, no placeholders
    - **⚠️ Template** — still contains placeholder text (e.g., `{待...}`, `项目名称`, `[Milestone 1]` with no real name, `0 / 0`)
    - **❌ Missing** — file does not exist
@@ -151,7 +166,8 @@ You must follow these modes sequentially unless the user explicitly requests a s
      - ② 核心**技术栈**与工程框架是什么？
      - ③ **核心功能职责与模块**如何规划？
    - Once the user answers, automatically generate the initial skeleton files for `requirements.md`, `DESIGN.md`, and `TASKS.md`, then execute step 3 to populate STEERING.md, STATUS.md, NEXT.md.
-5. **Do not implement any code.** Wait for user confirmation.
+5. **Persist State**: Set `NEXT.md` `当前模式: Mode 1 (CONTEXT_AUDIT)` and `契约状态 (contract_status): DRAFT`, and set `STATUS.md` `current_mode: Mode 1 (CONTEXT_AUDIT)`.
+6. **Do not implement any code.** Wait for user confirmation.
 
 **Output**:
 ```
@@ -201,8 +217,8 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
      - If the difference exceeds 60 seconds, mtime is unreadable, or `last_audit_timestamp` is missing/empty/placeholder:
        - Perform a full re-audit by reading `requirements.md` and `DESIGN.md`. Prepare to update `last_audit_timestamp` during Mode 5.
    - **STEERING.md reading is mandatory in all cases** — it is never skipped regardless of timestamp result.
-3. **Placeholder Detection (占位符检测)**: Scan `.ai/STEERING.md`, `.ai/STATUS.md`, `.ai/NEXT.md` (and `.ai/RULES.md` if present) for template placeholder text (`{待`, `{待AI`, `{待填写`, `{待提取}`, `[Milestone 1]` with `(未开始)` and no real name, `0 / 0`, `项目名称` as literal text, or `就绪中`).
-   - **Apply the exact same exclusion zones as Pre-Flight**: ignore `NEXT.md` §冻结开工契约 (`{待 Mode 2 填入}`), `STATUS.md` §审计台账 (`{待结项填充}`), and `NEXT.md` §状态流转记录 checkboxes (`[ ]`).
+3. **Placeholder Detection (占位符检测)**: Scan `.ai/STEERING.md`, `.ai/STATUS.md`, and `.ai/NEXT.md` for template placeholder text (`{待`, `{待AI`, `{待填写`, `{待提取}`, `[Milestone 1]` with `(未开始)` and no real name, `0 / 0`, `项目名称` as literal text, or `就绪中`).
+   - **Apply the exact same exclusion zones as Pre-Flight**: ignore `NEXT.md` §冻结开工契约 (`{待 Mode 2 填入}`) and `STATUS.md` §审计台账 (`{待结项填充}`). Unfilled placeholders in `.ai/RULES.md` emit a **warning only** and do **NOT** redirect to Mode 0.
    - **Do NOT proceed with normal audit** if any non-excluded placeholder is found. Output a warning and redirect to **Mode 0: Initialization** to execute auto-extraction.
    - > ⚠️ [Template Placeholder Detected] The following files still contain template placeholders: {list files}. Redirecting to Mode 0 for auto-extraction and population.
 4. **Adaptive Rule Reload (扩展规则热加载)**:
@@ -223,6 +239,7 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
      > 
      > After recovery, I will re-run the NEXT.md gate validation.
    - **Micro Mode**: Skip Check B (no TASKS.md). Only perform Check A (if NEXT.md task is done, set next task) and Check C.
+   - **State Validation (when `tools/validators.py` exists)**: Run `python tools/validators.py validate-ai-dir .ai`. If it exits non-zero, halt in Mode 1 and report every validation error before advancing.
 6. **Idle-State Task Selection (空闲态任务选定)**:
    - If Check C determined that NEXT.md is in idle state (including: says "no active task", has non-task content, or is empty) AND TASKS.md has uncompleted tasks (`[ ]`):
      - Select the **first uncompleted task** from TASKS.md (respecting task dependencies and phase order).
@@ -278,7 +295,7 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
 Task Planning
 ```
 
-**If `.ai/STATUS.md`, `.ai/NEXT.md`, or `.ai/STEERING.md` is missing, or contains default placeholder templates**: Enter Initialization mode instead.
+**If `.ai/STATUS.md`, `.ai/NEXT.md`, or `.ai/STEERING.md` is missing, or contains default placeholder templates (outside the Pre-Flight exclusion zones; excluding `RULES.md`)**: Enter Initialization mode instead.
 
 ---
 
@@ -294,8 +311,9 @@ Task Planning
    - Read only the `### Mode 2` section using chapter-anchor navigation.
 1. Plan implementation for the single active task in `.ai/NEXT.md`.
 2. **Mandatory Lessons Query (历史避坑强制检索)**:
-   - The AI **must** use `grep_search` to search `.ai/LESSONS.md` against the `### 模块/关键词` field.
+   - If `.ai/LESSONS.md` exists, the AI **must** use `grep_search` to search `.ai/LESSONS.md` against the `### 模块/关键词` field.
    - If matched lessons exist, cite them under "历史避坑经验".
+   - **Lite Mode**: If `.ai/LESSONS.md` does not exist, skip this step and note `Lite Mode: LESSONS.md omitted` in the contract card.
 3. **Generate One-Card Proposal Contract (单卡结构化开工契约)**:
    - ① **Task Objective (交付目标)**: 1-2 lines summarizing core goal. (For UI/API data tasks, explicitly state the real data source chain: e.g. `UI -> API -> DB table` and note `No Mock Data`.)
    - ② **Impact Scope (影响范围)**: Explicit file list to inspect and modify.
@@ -350,6 +368,8 @@ Task Planning
 ---
 
 ### 3.1 Mode 2→Mode 3 Transition Triggers（开工确认触发器）
+
+> **State Precondition**: Only valid when `NEXT.md` `当前模式 == Mode 2 (AWAITING_APPROVAL)` and `契约状态 == DRAFT`. See §4 Short-Command State Routing Table for all other states.
 
 **Affirmative Triggers (批准开工 - 锁定契约并进入 Mode 3)**:
 - "确认" / "确认执行" / "批准" / "同意" / "执行" / "开始" / "开始实现"
@@ -414,7 +434,7 @@ Task Planning
 
 ✋ **实现已完成，已进入物理停机状态 (Awaiting Verification)！**
 
-**[STATE PERSISTED]** Updated `.ai/NEXT.md` → `当前模式: Mode 3 (AWAITING_VERIFICATION)`
+**[STATE PERSISTED]** Updated `.ai/NEXT.md` & `.ai/STATUS.md` → `current_mode: Mode 3 (AWAITING_VERIFICATION)`
 
 请选择下一步操作：
 1. 回复 **"运行测试"** / **"执行验证"** → 进入 Mode 4 运行自动化验证
@@ -482,6 +502,7 @@ Task Planning
 **Trigger**: Tests pass in Mode 4; or user requests document sync review.
 
 **Actions**:
+0. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 4.5 (DOC_SYNC)`.
 1. Scan for needed document updates:
    - `.ai/TASKS.md`: Prepare to mark task as `[x]` (commit hash will be bound during Mode 5 Stage 1 → Stage 2).
    - `.ai/STATUS.md`: Append phase summary, audit trail row, and update timestamps.
@@ -508,6 +529,10 @@ Task Planning
 **Precondition**: **Mode 5 Iron Triangle Gate (铁三角门禁 - 三者必须同时满足)**:
 
 > ⚠️ **Mode 4 validation is a mandatory precondition.** If Mode 4 has not been executed (no TEST_LOG.md entry with Exit Code 0 for this task), Mode 5 **must be refused**. Text-only "tests passed" claims without Mode 4 execution will NOT be accepted.
+>
+> **State Validator Gate (when `tools/validators.py` exists)**: Run `python tools/validators.py validate-ai-dir .ai` before committing. If it exits non-zero, refuse Mode 5 and report the errors.
+>
+> **Persist State (on entry)**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 5 (CLOSING)`.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -526,7 +551,7 @@ Task Planning
 1. **Git Commit & Evidence Extraction (Two-Stage Commit)**:
    - **Stage 1 — Code Commit**: Stage ONLY the code files changed in this task (use `git add` with explicit file paths from the Mode 2 contract scope, NOT `git add .`). Commit: `git commit -m "feat({scope}): complete task {ID}"`.
    - Retrieve code commit hash: `git rev-parse --short HEAD`.
-   - **Stage 2 — Docs Commit**: After updating all `.ai/` files (steps 2-5 below), stage all modified `.ai/` files present for this project mode (`git add .ai/TASKS.md .ai/STATUS.md .ai/NEXT.md .ai/TEST_LOG.md`, plus `.ai/LESSONS.md`, `.ai/DECISIONS.md`, `.ai/STEERING.md` if modified and present) and commit: `git commit -m "docs({scope}): closeout task {ID}"`.
+   - **Stage 2 — Docs Commit**: After updating all `.ai/` files (steps 2-5 below), stage all modified/created `.ai/` files present in this project mode (`git add .ai/` — works cleanly across Micro, Lite, and Full without failing on missing optional files like `TASKS.md`) and commit: `git commit -m "docs({scope}): closeout task {ID}"`.
    - For non-git projects: Record a synthetic hash (e.g., `nogit-{timestamp}`) and skip commit commands.
    - If pre-commit hook rejects: fix the issue and retry. Do NOT bypass the hook.
 2. **Update `.ai/TASKS.md` (BLOCKING)**:
@@ -540,8 +565,8 @@ Task Planning
 4. **Update `.ai/NEXT.md` (BLOCKING)**:
    - Find the **next single uncompleted task (`[ ]`)** from `TASKS.md` whose dependencies are all satisfied.
    - Write it into `NEXT.md` as the single active task with an empty contract card, setting `当前模式: Mode 1 (CONTEXT_AUDIT)` and `契约状态: DRAFT`. Also sync `STATUS.md` `current_mode: Mode 1 (CONTEXT_AUDIT)`.
-   - If all tasks are completed, write **strictly** `no active task`.
-5. **Update `.ai/TEST_LOG.md` & `.ai/LESSONS.md`**:
+   - If all tasks are completed, write **strictly** `no active task`, set `当前模式: NONE` and `契约状态 (contract_status): DRAFT`, and sync `STATUS.md` `current_mode: NONE`.
+5. **Update `.ai/TEST_LOG.md` (& `.ai/LESSONS.md` if present)**:
    - Finalize test conclusions.
    - Capture lessons learned with module keywords.
 
@@ -595,10 +620,11 @@ Task Planning
 **Trigger**: Repeated process issues, rule defects, or optimization opportunities observed; or user says "优化规则 / 更新约定 / propose / 进化 / optimize rules / evolve".
 
 **Rules**:
-- You **must** actively capture and record project-specific lessons to `.ai/LESSONS.md` during development.
+- **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6 (EVOLUTION)`.
+- *(Full Mode)* You **must** actively capture and record project-specific lessons to `.ai/LESSONS.md` during development. *(Lite/Micro Mode: skip if `.ai/LESSONS.md` does not exist.)*
 - Do not wait for "obvious" errors — record any technical insights, API behaviors, configuration quirks, or implementation details that could help future tasks.
 - You **must not** directly modify this Skill, `.ai/RULES.md`, `.ai/DESIGN.md`, or `.ai/TASKS.md` structure.
-- You must write proposals to `.ai/EVOLUTION_PROPOSALS.md`.
+- *(Full Mode)* You must write proposals to `.ai/EVOLUTION_PROPOSALS.md`. *(Lite/Micro Mode: output proposal in chat only and suggest upgrading to Full Mode without `-Force`.)*
 - Only after user approval may a proposal be applied.
 
 **Each proposal must include**:
@@ -607,6 +633,7 @@ Task Planning
 - Evidence
 - Proposed change
 - Target file
+- **Exact Patch** (`Target File`, exact `Search` text, exact `Replace` text)
 - Expected benefit
 - Risk
 - Scope (project-specific / general)
@@ -630,15 +657,27 @@ Task Planning
 | 范围 | 项目特定 / 通用 |
 | 需要审批 | 是 |
 | 状态 | Proposed |
+
+### Exact Patch
+- **Target File**: `{path/to/file}`
+- **Search**:
+```
+{exact original text to replace}
+```
+- **Replace**:
+```
+{exact replacement text}
+```
 ```
 
 ---
 
 ### Mode 6.5: Apply Approved Proposal（应用已批准提案）
 
-**Trigger**: User says "应用提案 [ID]" or "批准并执行 [ID]" or "apply proposal [ID]" (case-insensitive).
+**Trigger**: User says "应用提案 [ID]" / "批准并执行 [ID]" / "批准提案 [ID]" / "拒绝提案 [ID]" / "apply proposal [ID]" / "approve proposal [ID]" / "reject proposal [ID]" (case-insensitive).
 
 **Actions**:
+0. **Persist State**: Update `NEXT.md` `当前模式` and `STATUS.md` `current_mode` to `Mode 6.5 (APPLY_PROPOSAL)`.
 1. **Locate & Verify**: Find the specified proposal ID (e.g., `PROPOSAL-NNNN`) in `.ai/EVOLUTION_PROPOSALS.md`. Check that its current status is `Proposed` or `Approved`.
 2. **Extract Changes**: Parse the exact text patches, file paths, and target lines defined in the proposal. The proposal **must contain** an `### Exact Patch` section with:
    - Target file path
@@ -706,11 +745,11 @@ To save API costs and prevent compliance decay in long conversations:
 - **Phase Audit Sync**: AI **must** read `.ai/STEERING.md` at every conversation startup — this file is never skipped. Read `.ai/requirements.md` and `.ai/DESIGN.md` only when timestamp comparison (Mode 1, §4.1) determines they have been modified.
 - **Chapter-Anchor Navigation (锚点分块读取)**: When a large file (`.ai/requirements.md`, `.ai/DESIGN.md`) must be read, **never load it in full**. First locate the target chapter by searching for its heading anchor (from `STEERING.md §4 index`), then read only from that heading to the next same-level heading. This applies to any file requiring focused section retrieval.
 - **On-Demand Skip**: In Mode 3 (Implementation), Mode 4 (Validation), and Mode 5 (Closeout), if `.ai/requirements.md` and `.ai/DESIGN.md` have no pending changes, the AI **must skip reading them**. Keep only `STATUS.md`, `NEXT.md`, and `TEST_LOG.md` in the active context.
-- **LESSONS.md Cap**: When LESSONS.md exceeds 20 entries, trigger Cognitive Distillation. Distill top 3-5 rules into a RULES.md proposal, then reset LESSONS.md to keep context clean.
+- **LESSONS.md Cap**: When `.ai/LESSONS.md` exists and exceeds 20 entries, trigger Cognitive Distillation. Distill top 3-5 rules into a RULES.md proposal, then reset LESSONS.md to keep context clean. *(Lite Mode: skip — no `LESSONS.md`.)*
 - **Mode Reference On-Demand**: The IDE adapter contains compact mode triggers only. Full output templates are in `.ai/MODE_REFERENCE.md`. Read it only when entering a specific mode for the first time in a session, not at startup.
 
 ### 🧠 Cognitive Distillation of Lessons (认知蒸馏规则)
-At the end of every major milestone or phase, **or when LESSONS.md exceeds 20 entries**:
+At the end of every major milestone or phase, **or when LESSONS.md exceeds 20 entries** *(Full Mode; Lite Mode: skip — no `LESSONS.md` / `RULES.md` / `EVOLUTION_PROPOSALS.md`)*:
 - The AI **must** evaluate the accumulated lessons in `.ai/LESSONS.md`.
 - It must perform **Cognitive Distillation** to distill the top 3-5 most critical, recurring, project-specific traps or rules.
 - It must submit a proposal to `.ai/EVOLUTION_PROPOSALS.md` to merge these distilled rules directly into `.ai/RULES.md` (under "踩坑教训" or "开发规则"). Once approved by the user, these rules are consolidated and `.ai/LESSONS.md` is reset, keeping the context clean and preventing memory bloat.
@@ -720,11 +759,13 @@ At the end of every major milestone or phase, **or when LESSONS.md exceeds 20 en
 
 ## 7. Trigger Keywords (中英双语)
 
+> **Important**: Short commands (especially `"确认"`, `"批准"`, `"收口"`, `"测试通过"`) are **NOT** unconditional mappings — they **MUST** be interpreted via **§4 Short-Command State Routing Table** based on `NEXT.md` `当前模式` + `契约状态` and `STATUS.md` `current_mode`.
+
 | Intent | 中文触发词 | English Triggers |
 |--------|-----------|-----------------|
 | Context Audit | "继续项目"、"继续开发"、"继续"、"同步状态" | "continue project", "continue", "sync" |
 | Task Planning | "开始阶段 X"、"执行 Task Y"、"规划" | "plan", "start task", "start phase" |
-| Implementation | "确认"、"批准"、"开始实现" | "approved", "implement", "go ahead" |
+| Implementation (see Routing Table) | "确认" (Mode 2 only)、"批准"、"开始实现" | "approved", "implement", "go ahead" |
 | Hard Stop → Validation | "运行测试"、"验证"、"执行验证" | "test", "validate", "run tests" |
 | Document Sync (4.5) | "更新文档"、"同步文档"、"文档收口" | "update docs", "sync docs", "document closeout" |
 | Phase Closeout | "测试通过"、"阶段完成"、"收口" | "tests passed", "phase complete", "closeout" |
