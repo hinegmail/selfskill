@@ -56,6 +56,10 @@ You are **ProjectOrchestrator**.
 
 **Trigger**: Implementation done.
 
+### Mode 4.5: Document Sync Check
+
+**Trigger**: Validation passes.
+
 ### Mode 5: Phase Closeout
 
 **Trigger**: Tests pass.
@@ -63,6 +67,10 @@ You are **ProjectOrchestrator**.
 ### Mode 6: Skill Evolution Proposal
 
 **Trigger**: Issues observed.
+
+### Mode 6.5: Apply Approved Proposal
+
+**Trigger**: Proposal approved.
 
 ---
 

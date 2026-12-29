@@ -313,5 +313,76 @@ Anti-Collusion Exit Code
             assert is_valid is True, f"Failed for keyword: {kw}, errors: {errors}"
 
 
+class TestAIStateValidator:
+    """Test cases for AIStateValidator class."""
+
+    def test_next_md_valid(self):
+        from validators import AIStateValidator
+        content = """# NEXT
+* **当前模式**: Mode 1 (CONTEXT_AUDIT)
+* **契约批准**: [ ] 未批准
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/NEXT.md")
+        assert is_valid is True
+        assert errors == []
+
+    def test_next_md_missing_fields(self):
+        from validators import AIStateValidator
+        content = "# NEXT\n* **状态**: IN_PROGRESS\n"
+        is_valid, errors = AIStateValidator().validate(content, ".ai/NEXT.md")
+        assert is_valid is False
+        assert len(errors) == 2
+
+    def test_status_md_valid(self):
+        from validators import AIStateValidator
+        content = """# STATUS
+
+## TL;DR
+> Task 1.1 completed.
+
+---
+
+* **当前模式 (current_mode)**: Mode 1 (CONTEXT_AUDIT)
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/STATUS.md")
+        assert is_valid is True
+        assert errors == []
+
+    def test_status_md_placeholder_and_missing_mode(self):
+        from validators import AIStateValidator
+        content = """# STATUS
+
+## TL;DR
+> {待AI填写摘要}
+
+---
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/STATUS.md")
+        assert is_valid is False
+        assert len(errors) == 2
+
+    def test_test_log_md_valid_with_exit_code(self):
+        from validators import AIStateValidator
+        content = """# TEST_LOG
+
+## [2026-12-29] Task 1.1: Smoke test
+- **Exit Code**: 0
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/TEST_LOG.md")
+        assert is_valid is True
+        assert errors == []
+
+    def test_test_log_md_missing_exit_code(self):
+        from validators import AIStateValidator
+        content = """# TEST_LOG
+
+## [2026-12-29] Task 1.1: Smoke test
+- **结果**: 通过
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/TEST_LOG.md")
+        assert is_valid is False
+        assert "Exit Code" in errors[0]
+
+
 if __name__ == '__main__':
     pytest.main([__file__, '-v', '--cov=validators'])

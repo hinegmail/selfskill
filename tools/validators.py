@@ -482,6 +482,35 @@ def validate_dir(dir_path):
     exit(0 if all_valid else 1)
 
 
+@cli.command(name='validate-ai-dir')
+@click.argument('ai_dir', type=click.Path(exists=True, file_okay=False))
+def validate_ai_dir(ai_dir):
+    """Validate .ai/ state files (NEXT.md, STATUS.md, TEST_LOG.md)."""
+    validator = AIStateValidator()
+    target_dir = Path(ai_dir)
+    all_valid = True
+    checked = 0
+
+    for fname in ('NEXT.md', 'STATUS.md', 'TEST_LOG.md'):
+        fpath = target_dir / fname
+        if not fpath.exists():
+            continue
+        checked += 1
+        content = fpath.read_text(encoding='utf-8')
+        is_valid, errors = validator.validate(content, str(fpath))
+        status = "✓" if is_valid else "✗"
+        click.echo(f"{status} {fname}")
+        if not is_valid:
+            all_valid = False
+            for error in errors:
+                click.echo(f"    - {error}")
+
+    if checked == 0:
+        click.echo(f"No state files found in {ai_dir}")
+
+    exit(0 if all_valid else 1)
+
+
 if __name__ == '__main__':
     import sys
     import io

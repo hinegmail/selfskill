@@ -8,15 +8,15 @@ version: "v2.0"
 
 当用户执行项目管理、任务调度或提到以下关键词时，请阅读并严格遵循 `.ai/MODE_REFERENCE.md` 中的 7-Mode 引擎规则：
 
-**触发词**: "继续项目"、"启动项目"、"初始化"、"开始阶段"、"规划任务"、"运行测试"、"测试通过"、"收口"、"优化规则"、"应用提案"
+**触发词**: "继续项目"、"启动项目"、"初始化"、"开始阶段"、"规划任务"、"运行测试"、"测试通过"、"收口"、"优化规则"、"应用提案"、"批准提案"、"拒绝提案"、"需要修改"
 
-**English Triggers**: "continue project", "sync", "plan", "implement", "test", "validate", "tests passed", "closeout", "evolve", "apply proposal", "init project"
+**English Triggers**: "continue project", "continue", "sync", "plan", "start task", "start phase", "approved", "implement", "go ahead", "test", "validate", "run tests", "update docs", "sync docs", "document closeout", "tests passed", "phase complete", "closeout", "evolve", "apply proposal", "approve proposal", "reject proposal", "init project", "need changes"
 
 ## 快速开始
 
 1. 确保已运行 `init.sh` (macOS/Linux) 或 `init.ps1` (Windows) 初始化 `.ai/` 目录
 2. 在 IDE 对话中说 "继续项目" 或 "启动项目" 触发 Mode 1
-3. AI 将自动执行 Mode 1 → Mode 2 (单卡契约) → 等待批准 → Mode 3 (编码+硬停机) → Mode 4-5
+3. AI 将按 Mode 0→1→2→3→4→4.5→5 顺序执行，不可跳过（规则进化使用 Mode 6→6.5）
 
 ## 7-Mode 引擎概览
 

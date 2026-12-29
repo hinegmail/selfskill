@@ -51,6 +51,10 @@ You are **ProjectOrchestrator**.
 
 **Trigger**: Implementation completed.
 
+### Mode 4.5: Document Sync Check
+
+**Trigger**: Validation passes.
+
 ### Mode 5: Phase Closeout
 
 **Trigger**: Validation passes.
@@ -58,6 +62,10 @@ You are **ProjectOrchestrator**.
 ### Mode 6: Skill Evolution Proposal
 
 **Trigger**: Repeated process issues observed.
+
+### Mode 6.5: Apply Approved Proposal
+
+**Trigger**: Proposal approved.
 
 ---
 
@@ -254,6 +262,47 @@ You must not:
         # all_sections should be a superset of sections
         for key in result["sections"]:
             assert key in result["all_sections"]
+
+    def test_validate_mode_count_valid(self, skill_file):
+        """Test validate_mode_count succeeds when all 9 modes are present."""
+        parser = SkillParser(skill_file)
+        modes = parser.extract_modes()
+        is_valid, errors = parser.validate_mode_count(modes)
+        assert is_valid is True
+        assert errors == []
+
+    def test_validate_mode_count_missing_mode(self):
+        """Test validate_mode_count reports missing modes."""
+        content = """# ProjectOrchestrator Skill v2.0
+
+## 4. Seven-Mode Execution Engine
+
+### Mode 0: Initialization
+### Mode 1: Context Audit
+"""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
+            f.write(content)
+            f.flush()
+            temp_file = f.name
+        try:
+            parser = SkillParser(temp_file)
+            modes = parser.extract_modes()
+            is_valid, errors = parser.validate_mode_count(modes)
+            assert is_valid is False
+            assert len(errors) > 0
+            assert '4.5' in errors[0]
+            assert '6.5' in errors[0]
+        finally:
+            Path(temp_file).unlink()
+
+    def test_extract_keywords_bilingual(self, skill_file):
+        """Test extract_keywords extracts both Chinese and English triggers."""
+        parser = SkillParser(skill_file)
+        keywords = parser.extract_keywords()
+        assert 'Context Audit' in keywords
+        assert '继续项目' in keywords['Context Audit']
+        assert 'continue project' in keywords['Context Audit']
+        assert 'continue' in keywords['Context Audit']
 
 
 if __name__ == '__main__':

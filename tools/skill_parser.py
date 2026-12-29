@@ -127,8 +127,7 @@ class SkillParser:
 
         return modes
 
-    # P0-16: Expected mode count assertion
-    EXPECTED_MODE_COUNT = 10  # Mode 0, 1, 2, 3, 4, 4.5, 5, 6, 6.5 + Mode 0 (Pre-Flight/Init)
+    # P0-16: Expected modes assertion
     EXPECTED_MODES = {'0', '1', '2', '3', '4', '4.5', '5', '6', '6.5'}
 
     def validate_mode_count(self, modes: Dict[str, str]) -> Tuple[bool, List[str]]:

@@ -10,8 +10,8 @@
 #   -i, --ide IDES        IDE列表, 逗号分隔 (默认: auto)
 #                          可选: auto, cursor, cursor-legacy, cline, windsurf, claude, gemini, agents, antigravity, kiro, all
 #                          auto = 自动检测目标项目中已有的 IDE 配置目录
-#   -l, --lite            轻量模式 (仅创建6个核心文件)
-#   -m, --micro           微型模式 (仅创建5个核心文件: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md)
+#   -l, --lite            轻量模式 (仅创建7个核心文件 + MODE_REFERENCE.md, README.md)
+#   -m, --micro           微型模式 (仅创建4个核心文件: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md + MODE_REFERENCE.md, README.md)
 #   -f, --force           强制覆盖已存在的 .ai/ 模板文件（覆盖前自动创建 .bak 备份）
 #       --install-hook    安装 Git pre-commit hook (含 Anti-Mock Guard)
 #   -s, --source PATH     SelfSkill 源目录 (默认: 脚本所在目录)
@@ -38,7 +38,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_SOURCE="$SCRIPT_DIR"
 
 # Track errors for proper exit codes
-INIT_ERRORS=0
 MISSING_TEMPLATES=0
 MISSING_ADAPTERS=0
 
@@ -116,13 +115,13 @@ echo ""
 mkdir -p "$AI_DIR"
 echo "📁 .ai/ 目录就绪"
 
-# 微型模式: 5 个核心文件 (NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md)
+# 微型模式: 4 个核心文件 (+ ALWAYS_FILES 中的 MODE_REFERENCE.md, README.md)
 # TEST_LOG.md 是必需的 — Mode 4 需要写入测试记录，Mode 5 铁三角需要 TEST_LOG 凭证
-MICRO_FILES=("NEXT.md" "STATUS.md" "LESSONS.md" "TEST_LOG.md" "MODE_REFERENCE.md")
+MICRO_FILES=("NEXT.md" "STATUS.md" "LESSONS.md" "TEST_LOG.md")
 
 # 核心文件 (Lite + Full)
-CORE_FILES=("requirements.md" "DESIGN.md" "TASKS.md" "STATUS.md" "NEXT.md" "STEERING.md")
-FULL_FILES=("RULES.md" "TEST_LOG.md" "DECISIONS.md" "LESSONS.md" "EVOLUTION_PROPOSALS.md")
+CORE_FILES=("requirements.md" "DESIGN.md" "TASKS.md" "STATUS.md" "NEXT.md" "STEERING.md" "TEST_LOG.md")
+FULL_FILES=("RULES.md" "DECISIONS.md" "LESSONS.md" "EVOLUTION_PROPOSALS.md")
 
 # MODE_REFERENCE.md 总是安装 (compact 适配器依赖它)
 ALWAYS_FILES=("MODE_REFERENCE.md" "README.md")
@@ -630,7 +629,7 @@ HAS_ERROR=0
 
 # === 1. NEXT.md and TASKS.md consistency ===
 if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
-  ACTIVE_TASK=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/NEXT.md | head -n 1)
+  ACTIVE_TASK=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/NEXT.md | head -n 1)
   if [ ! -z "$ACTIVE_TASK" ]; then
     if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
       echo "❌ [ProjectOrchestrator Linter] Integrity Error: $ACTIVE_TASK is marked complete [x] in TASKS.md but is still set as Active in NEXT.md!"
@@ -651,7 +650,7 @@ fi
 
 # === 3. v2.0: STATUS.md Audit Trail must contain Git Commit Hash ===
 if [ -f ".ai/STATUS.md" ] && [ -f ".ai/TASKS.md" ]; then
-  COMPLETED_TASKS=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/TASKS.md | while read task; do
+  COMPLETED_TASKS=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/TASKS.md | while read task; do
     if grep -q "\[x\] $task" .ai/TASKS.md; then echo "$task"; fi
   done)
   if [ ! -z "$COMPLETED_TASKS" ]; then
@@ -674,7 +673,7 @@ if [ -f ".ai/TASKS.md" ]; then
   while IFS= read -r line; do
     if echo "$line" | grep -q "\[x\]"; then
       if ! echo "$line" | grep -qE "[0-9a-f]{7,40}"; then
-        TASK_ID=$(echo "$line" | grep -oE "Task [0-9]+\.[0-9]+" || echo "unknown")
+        TASK_ID=$(echo "$line" | grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" || echo "unknown")
         echo "⚠️ [ProjectOrchestrator Linter] v2.0 Warning: $TASK_ID is marked [x] but has no Git Commit Hash binding."
         echo "Run Mode 5: Phase Closeout to bind the commit hash."
       fi
@@ -754,5 +753,5 @@ echo "💡 提示:"
 echo "  • Mode 2 生成单卡开工契约，批准后验收断言冻结，不可篡改"
 echo "  • Mode 3 编码完成后物理硬停机，必须人工确认才进入验证"
 echo "  • Mode 5 铁三角门禁: 需 Git Commit + Exit Code 0 才能收口"
-echo "  • 如要调整规划，说'改一下'或'重新规划"
+echo "  • 如要调整规划，说'改一下'或'重新规划'"
 echo ""

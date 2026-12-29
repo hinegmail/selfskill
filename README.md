@@ -19,7 +19,7 @@ Transform AI from a "blind code-writing tool" into a highly disciplined, self-le
 | 🧬**Proposal-Based Evolution** | AI automatically accumulates lessons, and rule/convention changes require explicit user approval (applied via Mode 6.5). |
 | 📂**`.ai/` Source of Truth** | All project context is persisted in files, allowing perfect session state recovery upon starting a new chat.                              |
 | 🔌**Multi-IDE Adapter Suite**  | Out-of-the-box support for Cursor, Cline, Windsurf, Claude Code, Gemini Code Assist, and Agentic workflows.                               |
-| ⚖️**Flexible Layering**      | Three-tier project modes: **Micro** (3 files, quick scripts), **Lite** (6 files, small projects), **Full** (11 files, team projects).                                    |
+| ⚖️**Flexible Layering**      | Three-tier project modes: **Micro** (4 core files + MODE_REFERENCE/README), **Lite** (7 core files incl. TEST_LOG + MODE_REFERENCE/README), **Full** (11 files + MODE_REFERENCE/README).                                    |
 
 ---
 
@@ -58,7 +58,7 @@ See [docs/seflskill使用指南.md](docs/seflskill使用指南.md) for detailed 
 # Initialize with Lite Mode and only Cursor adapter
 .\init.ps1 -Path "D:\Projects\YourProject" -IDE "cursor" -Lite
 
-# Initialize with Micro Mode (3 files only, for quick scripts)
+# Initialize with Micro Mode (4 core files + MODE_REFERENCE/README, for quick scripts)
 .\init.ps1 -Path "." -Micro
 
 # Initialize in the current directory
@@ -74,7 +74,7 @@ See [docs/seflskill使用指南.md](docs/seflskill使用指南.md) for detailed 
 # Initialize with Lite Mode and only Cline adapter
 ./init.sh -p ~/Projects/YourProject -i cline --lite
 
-# Initialize with Micro Mode (3 files only, for quick scripts)
+# Initialize with Micro Mode (4 core files + MODE_REFERENCE/README, for quick scripts)
 ./init.sh --micro
 
 # Initialize in the current directory
@@ -91,14 +91,14 @@ See [docs/seflskill使用指南.md](docs/seflskill使用指南.md) for detailed 
 | **Team size** | Solo, one-off | Solo or 1-2 people | Team (2+) |
 | **Planning files needed?** | No (just the task) | Yes (requirements + design) | Yes (full suite) |
 | **Need task traceability?** | No | Minimal | Yes (AUDIT/ADR) |
-| **`.ai/` files** | 3 + MODE_REFERENCE | 6 + MODE_REFERENCE | 11 + MODE_REFERENCE |
+| **`.ai/` files** | 4 + MODE_REFERENCE/README | 7 (incl. TEST_LOG) + MODE_REFERENCE/README | 11 + MODE_REFERENCE/README |
 
 **Quick rule of thumb**:
 - 🐹 **Micro**: Fix a bug, tweak a config, write a utility function → `init.ps1 -Micro` / `init.sh --micro`
 - 🐱 **Lite**: Personal project, prototype, weekend hack → `init.ps1 -Lite` / `init.sh --lite`
 - 🐘 **Full**: Production project, team collaboration, long-term maintenance → `init.ps1` / `init.sh`
 
-> 💡 You can start with Micro and upgrade later. The init scripts with `-Force` will add missing files without overwriting existing ones.
+> 💡 You can start with Micro and upgrade later. Passing `-Force` overwrites existing `.ai/` template files (creating `.bak` backups first). Run without `-Force` to only add missing files without overwriting existing ones.
 
 ---
 
@@ -176,7 +176,7 @@ ProjectOrchestrator/
 | **Windsurf**           | `windsurfrules.md`     | `.windsurfrules` (Root)                  |
 | **Claude Code**        | `CLAUDE.md`            | `CLAUDE.md` (Root)                       |
 | **Gemini Code Assist** | `gemini_styleguide.md` | `.gemini/styleguide.md`                  |
-| **Antigravity Agent**  | `ANTIGRAVITY.md`       | `ANTIGRAVITY.md` (Root)                  |
+| **Antigravity Agent**  | `ANTIGRAVITY.md`       | `.agents/skills/project-orchestrator/SKILL.md` |
 | **Kiro AI Agent**      | `KIRO_AGENT.md`        | `KIRO_AGENT.md` (Root)                   |
 | **Generic Agent**      | `AGENTS.md`            | `AGENTS.md` (Root)                       |
 
@@ -223,7 +223,7 @@ ProjectOrchestrator/
 
 ## ⚖️ Full Mode vs. Lite Mode
 
-| Feature                                  | Full Mode (10 files)              | Lite Mode (5 files)         |
+| Feature                                  | Full Mode (11 + ref/README)       | Lite Mode (7 + ref/README)  |
 | ---------------------------------------- | --------------------------------- | --------------------------- |
 | **Recommended For**                | Team environments, large projects | Solo developers, small MVPs |
 | **Seven-Mode Lifecycle**           | ✅ Enabled                        | ✅ Enabled                  |
@@ -235,7 +235,8 @@ ProjectOrchestrator/
 | **EVOLUTION_LOG Output**           | ✅ Enabled                        | ✅ Enabled                  |
 | **Anti-Bloat & DRY constraints**   | ✅ Enabled                        | ✅ Enabled                  |
 | **Context Compactor & Safeguards** | ✅ Enabled                        | ✅ Enabled                  |
-| **RULES / TEST_LOG / DECISIONS**   | ✅ Enabled                        | ❌ Omitted                  |
+| **TEST_LOG.md**                    | ✅ Enabled                        | ✅ Enabled                  |
+| **RULES / DECISIONS**              | ✅ Enabled                        | ❌ Omitted                  |
 | **LESSONS / PROPOSALS**            | ✅ Enabled                        | ❌ Omitted                  |
 
 *Note: v2.0 physical evidence gates (One-Card Contract, Hard Stop, Iron Triangle, Anti-Collusion) are enforced in all modes. Lite Mode preserves the core workflow discipline, omitting only long-term knowledge accumulation files.*

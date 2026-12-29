@@ -108,7 +108,7 @@ You must follow these modes sequentially unless the user explicitly requests a s
    - `NEXT.md` **§状态流转记录** checkboxes: `[ ]` items are expected uncompleted mode trackers.
    Only flag placeholders in STATUS.md core metrics, STEERING.md project identity, RULES.md coding conventions, and NEXT.md active task header (Task ID / Title / Phase fields).
 3. **If ANY placeholder is found** (excluding the zones above) → Immediately enter **Mode 0: Initialization** (auto-extraction). Do NOT proceed to Mode 1 or any other mode. Do NOT output an audit report. Do NOT ask "what would you like to do?" — just execute Mode 0 auto-extraction directly.
-   **Mode 0 must clear** all flagged placeholders including the NEXT.md contract zone and STATUS.md audit trail placeholder before completing. Mode 0 fills the active task header and leaves the contract zone as `{待 Mode 2 填入}` (expected), but clears `{待结项填充}` from STATUS.md audit trail (replaces with empty table header only).
+   **Mode 0 must clear** all flagged placeholders (`STATUS.md` core metrics, `STEERING.md` project identity, `RULES.md` coding conventions, and `NEXT.md` active task header) and clear `{待结项填充}` from the `STATUS.md` audit trail (leaving only the table header). Mode 0 leaves the `NEXT.md` contract zone as `{待 Mode 2 填入}` (expected until Mode 2 runs).
 4. **If NO placeholders found** → Continue to the normal mode flow below.
 
 > This check is **mandatory and non-negotiable**. It must run every time a conversation starts, before anything else. If you skip this check, all downstream modes will operate on empty/template data and produce incorrect results.
@@ -819,7 +819,7 @@ By combining "local file persistence for cognition" with "new conversation for c
 
   # === 1. NEXT.md and TASKS.md consistency ===
   if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
-    ACTIVE_TASK=$(grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" .ai/NEXT.md | head -n 1)
+    ACTIVE_TASK=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/NEXT.md | head -n 1)
     if [ ! -z "$ACTIVE_TASK" ]; then
       # If task is marked complete [x] in TASKS.md but is still listed as Active in NEXT.md
       if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
@@ -842,7 +842,7 @@ By combining "local file persistence for cognition" with "new conversation for c
   # === 3. v2.0: STATUS.md Audit Trail must contain Git Commit Hash ===
   if [ -f ".ai/STATUS.md" ] && [ -f ".ai/TASKS.md" ]; then
     # Find tasks marked [x] in TASKS.md
-    COMPLETED_TASKS=$(grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" .ai/TASKS.md | while read task; do
+    COMPLETED_TASKS=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/TASKS.md | while read task; do
       if grep -q "\[x\] $task" .ai/TASKS.md; then echo "$task"; fi
     done)
     if [ ! -z "$COMPLETED_TASKS" ]; then
@@ -868,7 +868,7 @@ By combining "local file persistence for cognition" with "new conversation for c
     while IFS= read -r line; do
       if echo "$line" | grep -q "\[x\]"; then
         if ! echo "$line" | grep -qE "[0-9a-f]{7,40}"; then
-          TASK_ID=$(echo "$line" | grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" || echo "unknown")
+          TASK_ID=$(echo "$line" | grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" || echo "unknown")
           echo "⚠️ [ProjectOrchestrator Linter] v2.0 Warning: $TASK_ID is marked [x] but has no Git Commit Hash binding."
           echo "Run Mode 5: Phase Closeout to bind the commit hash."
         fi

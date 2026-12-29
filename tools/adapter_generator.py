@@ -142,17 +142,30 @@ class AdapterGenerator:
                 )
             
             # Validate if requested
-            if validate and not self.skill_parser.validate_syntax():
-                return GenerationResult(
-                    version=version,
-                    generated_files={},
-                    generation_timestamp="",
-                    duration_seconds=time.time() - start_time,
-                    success=False,
-                    errors=["Skill file failed syntax validation"],
-                    validation_warnings=[],
-                    validation_errors=[],
-                )
+            if validate:
+                if not self.skill_parser.validate_syntax():
+                    return GenerationResult(
+                        version=version,
+                        generated_files={},
+                        generation_timestamp="",
+                        duration_seconds=time.time() - start_time,
+                        success=False,
+                        errors=["Skill file failed syntax validation"],
+                        validation_warnings=[],
+                        validation_errors=[],
+                    )
+                mode_valid, mode_errors = self.skill_parser.validate_mode_count(skill_data['modes'])
+                if not mode_valid:
+                    return GenerationResult(
+                        version=version,
+                        generated_files={},
+                        generation_timestamp="",
+                        duration_seconds=time.time() - start_time,
+                        success=False,
+                        errors=mode_errors,
+                        validation_warnings=[],
+                        validation_errors=[],
+                    )
             
             # Determine which platforms to generate
             target_platforms = platforms if platforms else self.PLATFORMS
@@ -491,12 +504,6 @@ def main(input, templates, output, platforms, config, version, dry_run, validate
                 click.echo(f"\n⚠ Adapter validation warnings ({len(result.validation_warnings)}):")
                 for w in result.validation_warnings:
                     click.echo(f"    {w}")
-            if hasattr(result, 'validation_errors') and result.validation_errors:
-                click.echo(f"\n❌ Adapter validation errors ({len(result.validation_errors)}):")
-                for e in result.validation_errors:
-                    click.echo(f"    {e}")
-                click.echo("\n✗ Generation failed due to validation errors")
-                exit(1)
             # Remind user about cursorrules (manual maintenance, not auto-generated)
             cursorrules_file = Path(output) / "cursorrules"
             if cursorrules_file.exists():

@@ -1,4 +1,4 @@
-﻿﻿<#
+<#
 .SYNOPSIS
     ProjectOrchestrator initialization script (Windows PowerShell)
 
@@ -13,10 +13,10 @@
     Options: auto, cursor, cursor-legacy, cline, windsurf, claude, gemini, agents, antigravity, kiro, all
 
 .PARAMETER Lite
-    Enable lite mode (only 6 core .ai/ files).
+    Enable lite mode (only 7 core .ai/ files + MODE_REFERENCE.md, README.md).
 
 .PARAMETER Micro
-    Enable micro mode (only 5 core .ai/ files: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md).
+    Enable micro mode (only 4 core .ai/ files: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md + MODE_REFERENCE.md, README.md).
 
 .PARAMETER SkillSource
     SelfSkill project root (containing skill.md, templates/, adapters/).
@@ -95,14 +95,15 @@ else {
     Write-Host "[=] .ai/ directory exists, skipping existing files" -ForegroundColor Yellow
 }
 
-# Micro mode: 5 essential files (TEST_LOG.md required by Mode 4/5)
-$microFiles = @("NEXT.md", "STATUS.md", "LESSONS.md", "TEST_LOG.md", "MODE_REFERENCE.md")
+# Micro mode: 4 core files (+ $alwaysFiles: MODE_REFERENCE.md, README.md)
+# TEST_LOG.md is required by Mode 4/5
+$microFiles = @("NEXT.md", "STATUS.md", "LESSONS.md", "TEST_LOG.md")
 
 # Core files (both Lite and Full)
-$coreFiles = @("requirements.md", "DESIGN.md", "TASKS.md", "STATUS.md", "NEXT.md", "STEERING.md")
+$coreFiles = @("requirements.md", "DESIGN.md", "TASKS.md", "STATUS.md", "NEXT.md", "STEERING.md", "TEST_LOG.md")
 
 # Full mode extra files
-$fullFiles = @("RULES.md", "TEST_LOG.md", "DECISIONS.md", "LESSONS.md", "EVOLUTION_PROPOSALS.md")
+$fullFiles = @("RULES.md", "DECISIONS.md", "LESSONS.md", "EVOLUTION_PROPOSALS.md")
 
 # MODE_REFERENCE.md and README.md are always installed (needed by compact adapters)
 $alwaysFiles = @("MODE_REFERENCE.md", "README.md")
@@ -321,7 +322,19 @@ if ($IDE -eq "auto" -or $IDE -eq "all") {
         }
         Write-Host ""
         
-        $ideInput = Read-Host "  Choice"
+        try {
+            $ideInput = Read-Host "  Choice"
+        }
+        catch {
+            $ideInput = $null
+        }
+        if ($null -eq $ideInput) {
+            Write-Host ""
+            Write-Host "  [!] Non-interactive environment detected (stdin EOF)." -ForegroundColor Red
+            Write-Host "  Please specify with -IDE <list>, e.g.: .\init.ps1 -IDE cursor,cline" -ForegroundColor Yellow
+            Write-Host "  Or use -IDE all to install all adapters: .\init.ps1 -IDE all" -ForegroundColor Yellow
+            exit 1
+        }
         $ideInput = $ideInput.Trim()
         
         if ([string]::IsNullOrWhiteSpace($ideInput)) {
@@ -591,7 +604,7 @@ HAS_ERROR=0
 
 # === 1. NEXT.md and TASKS.md consistency ===
 if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
-  ACTIVE_TASK=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/NEXT.md | head -n 1)
+  ACTIVE_TASK=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/NEXT.md | head -n 1)
   if [ ! -z "$ACTIVE_TASK" ]; then
     if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
       echo "❌ [ProjectOrchestrator Linter] Integrity Error: $ACTIVE_TASK is marked complete [x] in TASKS.md but is still set as Active in NEXT.md!"
@@ -612,7 +625,7 @@ fi
 
 # === 3. v2.0: STATUS.md Audit Trail must contain Git Commit Hash ===
 if [ -f ".ai/STATUS.md" ] && [ -f ".ai/TASKS.md" ]; then
-  COMPLETED_TASKS=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/TASKS.md | while read task; do
+  COMPLETED_TASKS=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/TASKS.md | while read task; do
     if grep -q "\[x\] $task" .ai/TASKS.md; then echo "$task"; fi
   done)
   if [ ! -z "$COMPLETED_TASKS" ]; then
@@ -635,7 +648,7 @@ if [ -f ".ai/TASKS.md" ]; then
   while IFS= read -r line; do
     if echo "$line" | grep -q "\[x\]"; then
       if ! echo "$line" | grep -qE "[0-9a-f]{7,40}"; then
-        TASK_ID=$(echo "$line" | grep -oE "Task [0-9]+\.[0-9]+" || echo "unknown")
+        TASK_ID=$(echo "$line" | grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" || echo "unknown")
         echo "⚠️ [ProjectOrchestrator Linter] v2.0 Warning: $TASK_ID is marked [x] but has no Git Commit Hash binding."
         echo "Run Mode 5: Phase Closeout to bind the commit hash."
       fi

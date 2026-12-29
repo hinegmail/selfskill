@@ -19,7 +19,7 @@
 | 🧬**提案制进化**          | LESSONS 可自动积累，规则与 Skill 进化经用户审批后可由 AI 自动应用（通过 Mode 6.5）                                      |
 | 📂\*\*`.ai/` 单一事实来源\*\* | 所有项目认知存文件，新对话即可完美恢复上下文                                                                            |
 | 🔌**多 IDE 适配**         | 一份 Skill 适配 Cursor / Cline / Windsurf / Claude Code / Gemini 等                                                     |
-| ⚖️**轻重分层**          | 三级项目模式：**微型**（5 文件，快速脚本）、**轻量**（7 文件，小项目）、**完整**（12 文件，团队项目） |
+| ⚖️**轻重分层**          | 三级项目模式：**微型**（4 核心文件 + MODE_REFERENCE/README）、**轻量**（7 核心文件含 TEST_LOG + MODE_REFERENCE/README）、**完整**（11 文件 + MODE_REFERENCE/README） |
 
 \---
 
@@ -60,7 +60,7 @@ ProjectOrchestrator 已配置为标准技能，位于 `.agents/skills/project-or
 # 轻量模式 + 仅 Cursor
 .\init.ps1 -Path "D:\Projects\YourProject" -IDE "cursor" -Lite
 
-# 微型模式（3 文件，快速脚本）
+# 微型模式（4 核心文件 + MODE_REFERENCE/README，快速脚本）
 .\init.ps1 -Path "D:\Projects\YourProject" -Micro
 .\init.ps1 -Path "." -Micro
 
@@ -77,7 +77,7 @@ ProjectOrchestrator 已配置为标准技能，位于 `.agents/skills/project-or
 # 轻量模式 + 仅 Cline
 ./init.sh -p \~/Projects/YourProject -i cline --lite
 
-# 微型模式（3 文件，快速脚本）
+# 微型模式（4 核心文件 + MODE_REFERENCE/README，快速脚本）
 ./init.sh --micro
 
 # 在当前目录
@@ -92,7 +92,7 @@ ProjectOrchestrator 已配置为标准技能，位于 `.agents/skills/project-or
 | **团队规模**        | 单人，一次性         | 单人或 1-2 人      | 团队（2人+）        |
 | **需要规划文件？**  | 不需要（仅任务本身） | 需要（需求+设计）  | 需要（全套）        |
 | **需要任务追溯？**  | 不需要               | 最少               | 需要（审计/ADR）    |
-| **`.ai/` 文件数** | 3 + MODE_REFERENCE   | 6 + MODE_REFERENCE | 11 + MODE_REFERENCE |
+| **`.ai/` 文件数** | 4 + MODE_REFERENCE/README | 7 (含 TEST_LOG) + MODE_REFERENCE/README | 11 + MODE_REFERENCE/README |
 
 **一句话决策**：
 
