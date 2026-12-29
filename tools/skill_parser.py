@@ -3,7 +3,7 @@ SkillParser Module
 Parses skill definition files and extracts metadata and content.
 """
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 class SkillParser:
@@ -126,7 +126,38 @@ class SkillParser:
             modes[mode_name] = '\n'.join(lines[mode_start:mode_end]).strip()
 
         return modes
-    
+
+    # P0-16: Expected mode count assertion
+    EXPECTED_MODE_COUNT = 10  # Mode 0, 1, 2, 3, 4, 4.5, 5, 6, 6.5 + Mode 0 (Pre-Flight/Init)
+    EXPECTED_MODES = {'0', '1', '2', '3', '4', '4.5', '5', '6', '6.5'}
+
+    def validate_mode_count(self, modes: Dict[str, str]) -> Tuple[bool, List[str]]:
+        """
+        Validate that all expected modes are present.
+
+        Returns:
+            Tuple[bool, List[str]]: (is_valid, error_messages)
+        """
+        errors = []
+        # Extract mode numbers from mode names (keys are mode names extracted from headings)
+        # Mode names look like: "Initialization" (from "Mode 0: Initialization")
+        # or "Context Audit（上下文审计）" (from "Mode 1: Context Audit（上下文审计）")
+        # The mode number is NOT in the name; we need to search the mode content for the heading
+        found_modes = set()
+        for mode_name, mode_content in modes.items():
+            # Try to find "Mode N:" or "Mode N.N:" in the first line of mode content
+            first_line = mode_content.split('\n')[0] if mode_content else ''
+            match = re.search(r'Mode\s+(\d+(?:\.\d+)?)', first_line)
+            if match:
+                found_modes.add(match.group(1))
+
+        missing = self.EXPECTED_MODES - found_modes
+        if missing:
+            errors.append(f"Missing modes: {sorted(missing)} (expected {sorted(self.EXPECTED_MODES)}, found {sorted(found_modes)})")
+            errors.append("This may indicate a code fence (```) is incorrectly wrapping a mode heading in skill.md.")
+
+        return len(errors) == 0, errors
+
     def extract_keywords(self) -> Dict[str, List[str]]:
         """
         Extract trigger keywords table from the skill file.
@@ -166,21 +197,35 @@ class SkillParser:
             # Parse table rows
             if in_table and '|' in line:
                 cells = [cell.strip() for cell in line.split('|')[1:-1]]
-                if len(cells) >= 2:
+                if len(cells) >= 3:
                     intent = cells[0]
                     cn_keywords = cells[1]
+                    en_keywords = cells[2]
                     
-                    # Split keywords - handle both "keyword1、keyword2" and quoted forms
-                    cn_list = []
-                    for kw in re.split(r'[、,]', cn_keywords):
+                    # Split keywords - handle both Chinese and English separators
+                    all_kws = []
+                    for kw_str in [cn_keywords, en_keywords]:
+                        for kw in re.split(r'[、,/]', kw_str):
+                            kw = kw.strip()
+                            if kw:
+                                # Remove quotes if present
+                                kw = kw.strip('"').strip("'")
+                                all_kws.append(kw)
+                    
+                    if all_kws:
+                        keywords[intent] = all_kws
+                elif len(cells) >= 2:
+                    # Fallback: only 2 columns (intent + keywords)
+                    intent = cells[0]
+                    kw_str = cells[1]
+                    all_kws = []
+                    for kw in re.split(r'[、,/]', kw_str):
                         kw = kw.strip()
                         if kw:
-                            # Remove quotes if present
                             kw = kw.strip('"').strip("'")
-                            cn_list.append(kw)
-                    
-                    if cn_list:
-                        keywords[intent] = cn_list
+                            all_kws.append(kw)
+                    if all_kws:
+                        keywords[intent] = all_kws
             
             # Exit table
             if in_table and not line.strip():
@@ -305,9 +350,18 @@ class SkillParser:
             if re.match(r'^\d+[\.\s]', k)
         }
 
+        modes = self.extract_modes()
+
+        # P0-16: Validate mode count (detects code fence wrapping issues)
+        mode_valid, mode_errors = self.validate_mode_count(modes)
+        if not mode_valid:
+            import warnings
+            for err in mode_errors:
+                warnings.warn(f"skill_parser: {err}", UserWarning)
+
         return {
             'version': self.extract_version(),
-            'modes': self.extract_modes(),
+            'modes': modes,
             'keywords': self.extract_keywords(),
             'forbidden_behaviors': self.extract_forbidden_behaviors(),
             'sections': numbered_sections,

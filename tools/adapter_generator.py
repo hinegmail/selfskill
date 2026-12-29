@@ -15,7 +15,7 @@ import click
 try:
     from .skill_parser import SkillParser
     from .template_engine import TemplateEngine
-    from .validators import AdapterValidator
+    from .validators import AdapterValidator, V2FeatureValidator
 except ImportError:
     from skill_parser import SkillParser
     from template_engine import TemplateEngine
@@ -32,6 +32,11 @@ class GenerationResult:
     success: bool
     errors: List[str]
     validation_warnings: List[str]  # post-generation adapter validation warnings
+    validation_errors: List[str] = None  # post-generation validation errors (upgraded from warnings)
+
+    def __post_init__(self):
+        if self.validation_errors is None:
+            self.validation_errors = []
 
 
 class AdapterGenerator:
@@ -133,6 +138,7 @@ class AdapterGenerator:
                     success=False,
                     errors=[f"Failed to parse skill.md: {str(e)}"],
                     validation_warnings=[],
+                    validation_errors=[],
                 )
             
             # Validate if requested
@@ -145,6 +151,7 @@ class AdapterGenerator:
                     success=False,
                     errors=["Skill file failed syntax validation"],
                     validation_warnings=[],
+                    validation_errors=[],
                 )
             
             # Determine which platforms to generate
@@ -162,6 +169,7 @@ class AdapterGenerator:
                     success=False,
                     errors=errors,
                     validation_warnings=[],
+                    validation_errors=[],
                 )
             
             # Generate each adapter
@@ -196,6 +204,7 @@ class AdapterGenerator:
 
             # Post-generation: validate each generated adapter
             validation_warnings = []
+            validation_errors = []  # P0-14: warnings upgraded to errors
             if success and not dry_run:
                 adapter_validator = AdapterValidator()
                 v2_validator = V2FeatureValidator()
@@ -207,7 +216,7 @@ class AdapterGenerator:
                             is_valid, verrors = v2_validator.validate(content, file_path)
                             if not is_valid:
                                 for msg in verrors:
-                                    validation_warnings.append(
+                                    validation_errors.append(
                                         f"{platform}/V2FeatureValidator: {msg}"
                                     )
                         except Exception as e:
@@ -231,8 +240,14 @@ class AdapterGenerator:
             errors.append(f"Generation failed: {str(e)}")
             success = False
             validation_warnings = []
+            validation_errors = []
         
         duration = time.time() - start_time
+        
+        # P0-14: validation errors upgrade to failure
+        if validation_errors:
+            success = False
+            errors.extend(validation_errors)
         
         return GenerationResult(
             version=version if 'version' in locals() else "unknown",
@@ -242,6 +257,7 @@ class AdapterGenerator:
             success=success,
             errors=errors,
             validation_warnings=validation_warnings,
+            validation_errors=validation_errors,
         )
     
     def _generate_adapter(
@@ -475,6 +491,12 @@ def main(input, templates, output, platforms, config, version, dry_run, validate
                 click.echo(f"\n⚠ Adapter validation warnings ({len(result.validation_warnings)}):")
                 for w in result.validation_warnings:
                     click.echo(f"    {w}")
+            if hasattr(result, 'validation_errors') and result.validation_errors:
+                click.echo(f"\n❌ Adapter validation errors ({len(result.validation_errors)}):")
+                for e in result.validation_errors:
+                    click.echo(f"    {e}")
+                click.echo("\n✗ Generation failed due to validation errors")
+                exit(1)
             # Remind user about cursorrules (manual maintenance, not auto-generated)
             cursorrules_file = Path(output) / "cursorrules"
             if cursorrules_file.exists():

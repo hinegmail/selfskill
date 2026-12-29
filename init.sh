@@ -11,8 +11,8 @@
 #                          可选: auto, cursor, cursor-legacy, cline, windsurf, claude, gemini, agents, antigravity, kiro, all
 #                          auto = 自动检测目标项目中已有的 IDE 配置目录
 #   -l, --lite            轻量模式 (仅创建6个核心文件)
-#   -m, --micro           微型模式 (仅创建3个核心文件: NEXT.md, STATUS.md, LESSONS.md)
-#   -f, --force           强制覆盖已存在的 .ai/ 模板文件
+#   -m, --micro           微型模式 (仅创建5个核心文件: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md)
+#   -f, --force           强制覆盖已存在的 .ai/ 模板文件（覆盖前自动创建 .bak 备份）
 #       --install-hook    安装 Git pre-commit hook (含 Anti-Mock Guard)
 #   -s, --source PATH     SelfSkill 源目录 (默认: 脚本所在目录)
 #   -h, --help            显示帮助
@@ -36,6 +36,11 @@ FORCE_MODE=false
 INSTALL_HOOK=false
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_SOURCE="$SCRIPT_DIR"
+
+# Track errors for proper exit codes
+INIT_ERRORS=0
+MISSING_TEMPLATES=0
+MISSING_ADAPTERS=0
 
 # ============================================================
 # 参数解析
@@ -72,7 +77,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            head -n 17 "$0" | tail -n 15
+            head -n 19 "$0" | tail -n 17
             exit 0
             ;;
         *)
@@ -111,17 +116,27 @@ echo ""
 mkdir -p "$AI_DIR"
 echo "📁 .ai/ 目录就绪"
 
-# 微型模式: 仅 3 个核心文件 + MODE_REFERENCE.md
-MICRO_FILES=("NEXT.md" "STATUS.md" "LESSONS.md" "MODE_REFERENCE.md")
+# 微型模式: 5 个核心文件 (NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md)
+# TEST_LOG.md 是必需的 — Mode 4 需要写入测试记录，Mode 5 铁三角需要 TEST_LOG 凭证
+MICRO_FILES=("NEXT.md" "STATUS.md" "LESSONS.md" "TEST_LOG.md" "MODE_REFERENCE.md")
 
-# 核心文件
+# 核心文件 (Lite + Full)
 CORE_FILES=("requirements.md" "DESIGN.md" "TASKS.md" "STATUS.md" "NEXT.md" "STEERING.md")
 FULL_FILES=("RULES.md" "TEST_LOG.md" "DECISIONS.md" "LESSONS.md" "EVOLUTION_PROPOSALS.md")
 
 # MODE_REFERENCE.md 总是安装 (compact 适配器依赖它)
 ALWAYS_FILES=("MODE_REFERENCE.md" "README.md")
 
-# 复制模板文件函数，如果指定了 --force 则强制覆盖已存在的文件
+# 备份函数: 覆盖前创建 .bak 备份
+backup_file() {
+    local dst="$1"
+    if [[ -f "$dst" ]]; then
+        cp "$dst" "${dst}.bak"
+    fi
+}
+
+# 复制模板文件函数
+# --force 时覆盖前创建 .bak 备份; 缺失模板计为错误
 copy_template_file() {
     local src="$1"
     local dst="$2"
@@ -129,10 +144,12 @@ copy_template_file() {
     if [[ -f "$dst" ]]; then
         if [[ "$FORCE_MODE" = true ]]; then
             if [[ -f "$src" ]]; then
+                backup_file "$dst"
                 cp "$src" "$dst"
-                echo "  *️⃣  $name (已覆盖)"
+                echo "  *️⃣  $name (已覆盖, 旧文件备份为 ${name}.bak)"
             else
-                echo "  ⚠️  模板不存在: $name"
+                echo "  ❌  模板不存在: $name"
+                MISSING_TEMPLATES=$((MISSING_TEMPLATES + 1))
             fi
         else
             echo "  ⏭️  $name (已存在，跳过)"
@@ -142,24 +159,27 @@ copy_template_file() {
             cp "$src" "$dst"
             echo "  ✅ $name"
         else
-            echo "  ⚠️  模板不存在: $name"
+            echo "  ❌  模板不存在: $name"
+            MISSING_TEMPLATES=$((MISSING_TEMPLATES + 1))
         fi
     fi
 }
 
-# 总是安装 MODE_REFERENCE.md (compact 适配器依赖它) — 强制覆盖
+# 总是安装 MODE_REFERENCE.md (compact 适配器依赖它) — 强制覆盖但先备份
 # MODE_REFERENCE.md 是生成的技能模板（非项目数据），必须始终保持同步
 for file in "${ALWAYS_FILES[@]}"; do
     if [[ -f "$TEMPLATES_DIR/$file" ]]; then
         if [[ -f "$AI_DIR/$file" ]]; then
+            backup_file "$AI_DIR/$file"
             cp "$TEMPLATES_DIR/$file" "$AI_DIR/$file"
-            echo "  *️⃣  .ai/$file (updated)"
+            echo "  *️⃣  .ai/$file (updated, backup created)"
         else
             cp "$TEMPLATES_DIR/$file" "$AI_DIR/$file"
             echo "  ✅ .ai/$file"
         fi
     else
-        echo "  ⚠️  模板不存在: $file"
+        echo "  ❌  模板不存在: $file"
+        MISSING_TEMPLATES=$((MISSING_TEMPLATES + 1))
     fi
 done
 
@@ -182,52 +202,69 @@ fi
 
 # ============================================================
 # Auto-fill RULES.md placeholders from design.md
+# 只在全新安装（文件刚创建，非 --force 覆盖）时执行
 # ============================================================
 
 RULES_PATH="$AI_DIR/RULES.md"
 if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
-    # Check if placeholders exist
-    if grep -qE '\{auth_middleware_name\}|\{语言 1\}|\{spaces / tabs\}' "$RULES_PATH"; then
-        # Read design.md for tech stack inference (try lowercase then uppercase)
-        DESIGN_CONTENT=""
-        if [[ -f "$AI_DIR/design.md" ]]; then
-            DESIGN_CONTENT=$(cat "$AI_DIR/design.md")
-        elif [[ -f "$AI_DIR/DESIGN.md" ]]; then
-            DESIGN_CONTENT=$(cat "$AI_DIR/DESIGN.md")
+    # Only auto-fill on fresh install (file was just created, not overwritten)
+    # Check if this is a fresh template (has placeholders AND no .bak exists = not a user-edited file)
+    if grep -qE '\{auth_middleware_name\}|\{语言 1\}|\{spaces / tabs\}' "$RULES_PATH" 2>/dev/null; then
+        # Check if user has edited this file before (look for .bak or non-template content)
+        IS_FRESH_TEMPLATE=true
+        if [[ -f "${RULES_PATH}.bak" ]]; then
+            # File was backed up = it existed before = user may have edited it
+            # Only auto-fill if the backup also has placeholders (meaning user never filled them)
+            if ! grep -qE '\{auth_middleware_name\}|\{语言 1\}|\{spaces / tabs\}' "${RULES_PATH}.bak" 2>/dev/null; then
+                IS_FRESH_TEMPLATE=false
+            fi
         fi
 
-        # Heuristic: detect primary language from design content
-        LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
-        if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
-            LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
-        elif echo "$DESIGN_CONTENT" | grep -qE "Go\b|Golang"; then
-            LANG_NAME="Go"; STYLE="gofmt + go vet"; INDENT="tabs"
-        elif echo "$DESIGN_CONTENT" | grep -q "Rust"; then
-            LANG_NAME="Rust"; STYLE="rustfmt + clippy"; INDENT="4 spaces"
-        elif echo "$DESIGN_CONTENT" | grep -qE "Java|Spring"; then
-            LANG_NAME="Java"; STYLE="Google Java Style + Checkstyle"; INDENT="4 spaces"
+        if [[ "$IS_FRESH_TEMPLATE" = true ]]; then
+            # Read design.md for tech stack inference (try lowercase then uppercase)
+            DESIGN_CONTENT=""
+            if [[ -f "$AI_DIR/design.md" ]]; then
+                DESIGN_CONTENT=$(cat "$AI_DIR/design.md")
+            elif [[ -f "$AI_DIR/DESIGN.md" ]]; then
+                DESIGN_CONTENT=$(cat "$AI_DIR/DESIGN.md")
+            fi
+
+            # Heuristic: detect primary language from design content
+            # Default: Python (safe fallback for non-template projects)
+            LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
+            if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
+                LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
+            elif echo "$DESIGN_CONTENT" | grep -qE "Go\b|Golang"; then
+                LANG_NAME="Go"; STYLE="gofmt + go vet"; INDENT="tabs"
+            elif echo "$DESIGN_CONTENT" | grep -q "Rust"; then
+                LANG_NAME="Rust"; STYLE="rustfmt + clippy"; INDENT="4 spaces"
+            elif echo "$DESIGN_CONTENT" | grep -qE "Java|Spring"; then
+                LANG_NAME="Java"; STYLE="Google Java Style + Checkstyle"; INDENT="4 spaces"
+            fi
+
+            # Heuristic: detect auth middleware from design content
+            AUTH_MW="无（基于 user_id 隔离）"
+            if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
+                AUTH_MW="JWT"
+            elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
+                AUTH_MW="OAuth 2.0"
+            elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
+                AUTH_MW="Session"
+            fi
+
+            # Perform replacements (use temp file for macOS compatibility)
+            sed \
+                -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
+                -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
+                -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
+                -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
+                -e "s/{e.g., 120}/120/g" \
+                "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
+
+            echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
+        else
+            echo "  ⏭️  RULES.md (已编辑过，跳过自动填充)"
         fi
-
-        # Heuristic: detect auth middleware from design content
-        AUTH_MW="无（基于 user_id 隔离）"
-        if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
-            AUTH_MW="JWT"
-        elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
-            AUTH_MW="OAuth 2.0"
-        elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
-            AUTH_MW="Session"
-        fi
-
-        # Perform replacements (use temp file for macOS compatibility)
-        sed \
-            -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
-            -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
-            -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
-            -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
-            -e "s/{e.g., 120}/120/g" \
-            "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
-
-        echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
     fi
 fi
 
@@ -282,17 +319,26 @@ if [[ "$IDE_LIST" = "auto" || "$IDE_LIST" = "all" ]]; then
         done
         echo -e "\033[0m"
         echo ""
-        
-        read -p "  Choice: " IDE_INPUT
+
+        # Read user input; handle non-interactive (EOF) gracefully
+        if ! read -p "  Choice: " IDE_INPUT 2>/dev/null; then
+            echo ""
+            echo "  ❌ 非交互式环境检测到 (stdin EOF)。无法显示选择菜单。"
+            echo "  请使用 -i <IDE列表> 显式指定，例如: ./init.sh -i cursor,cline"
+            echo "  或使用 -i all 安装所有适配器: ./init.sh -i all"
+            exit 1
+        fi
         IDE_INPUT=$(echo "$IDE_INPUT" | xargs)
-        
+
         if [[ -z "$IDE_INPUT" ]]; then
-            # Default: detected IDEs only (or all if none detected)
+            # Default: detected IDEs only. If none detected, warn and exit.
             if [[ ${#DETECTED_IDES[@]} -gt 0 ]]; then
                 IDES=("${DETECTED_IDES[@]}")
             else
-                echo "  No IDE detected. Installing all adapters."
-                IDES=("${IDE_NAMES[@]}")
+                echo "  ⚠️  未检测到任何 IDE，且未选择任何适配器。"
+                echo "  请使用 -i <IDE列表> 显式指定，例如: ./init.sh -i cursor,cline"
+                echo "  或使用 -i all 安装所有适配器。"
+                exit 1
             fi
         elif [[ "$IDE_INPUT" = "all" ]]; then
             IDES=("${IDE_NAMES[@]}")
@@ -313,11 +359,11 @@ if [[ "$IDE_LIST" = "auto" || "$IDE_LIST" = "all" ]]; then
                 fi
             done
             if [[ ${#IDES[@]} -eq 0 ]]; then
-                echo "  No valid selection. Installing detected IDEs only."
+                echo "  ⚠️  无有效选择。请使用 -i <IDE列表> 显式指定。"
                 if [[ ${#DETECTED_IDES[@]} -gt 0 ]]; then
                     IDES=("${DETECTED_IDES[@]}")
                 else
-                    IDES=("${IDE_NAMES[@]}")
+                    exit 1
                 fi
             fi
         fi
@@ -338,7 +384,8 @@ else
     fi
 fi
 
-# 安装 IDE 适配器函数，适配器（规则文件）在存在时总是强制覆盖更新
+# 安装 IDE 适配器函数
+# 适配器（规则文件）存在时先备份再覆盖更新
 install_adapter() {
     local src="$1"
     local dst="$2"
@@ -348,14 +395,16 @@ install_adapter() {
         parentDir=$(dirname "$dst")
         mkdir -p "$parentDir"
         if [[ -f "$dst" ]]; then
+            backup_file "$dst"
             cp "$src" "$dst"
-            echo "  *️⃣  $label (已更新)"
+            echo "  *️⃣  $label (已更新, 旧文件备份为 .bak)"
         else
             cp "$src" "$dst"
             echo "  ✅ $label"
         fi
     else
-        echo "  ⚠️  适配器模板不存在: $label"
+        echo "  ❌  适配器模板不存在: $label"
+        MISSING_ADAPTERS=$((MISSING_ADAPTERS + 1))
     fi
 }
 
@@ -363,8 +412,9 @@ install_adapter() {
 install_skill_files() {
     if [[ -f "$SKILL_SOURCE/skill.md" ]]; then
         if [[ -f "$TARGET_PATH/skill.md" ]]; then
+            backup_file "$TARGET_PATH/skill.md"
             cp "$SKILL_SOURCE/skill.md" "$TARGET_PATH/skill.md"
-            echo "  *️⃣  skill.md (updated)"
+            echo "  *️⃣  skill.md (updated, backup created)"
         else
             cp "$SKILL_SOURCE/skill.md" "$TARGET_PATH/skill.md"
             echo "  ✅ skill.md"
@@ -425,6 +475,8 @@ INSTALLED_ADAPTERS=$(echo "$INSTALLED_ADAPTERS" | xargs)
 
 # Clean up adapters that exist in target but were NOT selected this run
 # Only in auto mode (interactive menu) — not when user explicitly passed --ide
+# Safety: only remove files that contain BOTH "ProjectOrchestrator" AND "MODE_REFERENCE"
+# (the adapter signature), to avoid deleting user-authored files that merely mention the name
 if [[ "$IDE_LIST" = "auto" ]]; then
     # Map: IDE name -> adapter destination path (parallel arrays for Bash 3.2)
     CLEANUP_NAMES=("cursor" "cursor-legacy" "cline" "windsurf" "claude" "gemini" "agents" "antigravity" "kiro")
@@ -442,11 +494,15 @@ if [[ "$IDE_LIST" = "auto" ]]; then
         if [[ "$is_installed" = false ]]; then
             clean_dst="${CLEANUP_PATHS[$cidx]}"
             if [[ -f "$clean_dst" ]]; then
-                # Only remove if it's a ProjectOrchestrator adapter (by content or filename)
-                if grep -qE "ProjectOrchestrator" "$clean_dst" 2>/dev/null || \
-                   echo "$clean_dst" | grep -qE "project-orchestrator"; then
+                # Safety: require BOTH the adapter signature (MODE_REFERENCE.md reference)
+                # AND the ProjectOrchestrator name, OR the canonical project-orchestrator filename
+                # This prevents deleting user-authored files that merely mention "ProjectOrchestrator"
+                if { grep -qE "ProjectOrchestrator" "$clean_dst" 2>/dev/null && \
+                     grep -qE "MODE_REFERENCE\.md" "$clean_dst" 2>/dev/null; } || \
+                   echo "$clean_dst" | grep -qE "project-orchestrator\.mdc$|project-orchestrator\.md$"; then
+                    backup_file "$clean_dst"
                     rm -f "$clean_dst"
-                    echo "  ➖ $clean_dst (removed — not selected)"
+                    echo "  ➖ $clean_dst (removed — not selected, backup as .bak)"
                 fi
             fi
         fi
@@ -454,9 +510,11 @@ if [[ "$IDE_LIST" = "auto" ]]; then
     # Also clean up legacy ANTIGRAVITY.md (old install path, now moved to .agents/skills/)
     legacy_antigravity="$TARGET_PATH/ANTIGRAVITY.md"
     if [[ -f "$legacy_antigravity" ]]; then
-        if grep -qE "ProjectOrchestrator" "$legacy_antigravity" 2>/dev/null; then
+        if { grep -qE "ProjectOrchestrator" "$legacy_antigravity" 2>/dev/null && \
+             grep -qE "MODE_REFERENCE\.md" "$legacy_antigravity" 2>/dev/null; }; then
+            backup_file "$legacy_antigravity"
             rm -f "$legacy_antigravity"
-            echo "  ➖ ANTIGRAVITY.md (removed — legacy path, migrated to .agents/skills/)"
+            echo "  ➖ ANTIGRAVITY.md (removed — legacy path, backup as .bak)"
         fi
     fi
     # Clean up empty IDE config directories left behind
@@ -654,10 +712,22 @@ echo "✅ [ProjectOrchestrator Linter] Document integrity check passed (v2.0)"
 fi
 
 # ============================================================
-# 完成
+# 完成 — 检查错误并设置退出码
 # ============================================================
 
 echo ""
+if [[ $MISSING_TEMPLATES -gt 0 || $MISSING_ADAPTERS -gt 0 ]]; then
+    echo "⚠️ 初始化完成（有警告）"
+    if [[ $MISSING_TEMPLATES -gt 0 ]]; then
+        echo "  ❌ 缺失模板文件: $MISSING_TEMPLATES 个"
+    fi
+    if [[ $MISSING_ADAPTERS -gt 0 ]]; then
+        echo "  ❌ 缺失适配器文件: $MISSING_ADAPTERS 个"
+    fi
+    echo "  请检查源目录完整性: $SKILL_SOURCE"
+    exit 1
+fi
+
 echo "✨ 初始化完成！"
 echo ""
 echo "ProjectOrchestrator Skill v2.0: 7-Mode自动化运作流程"

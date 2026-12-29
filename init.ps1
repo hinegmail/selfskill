@@ -1,4 +1,4 @@
-﻿<#
+﻿﻿<#
 .SYNOPSIS
     ProjectOrchestrator initialization script (Windows PowerShell)
 
@@ -16,14 +16,14 @@
     Enable lite mode (only 6 core .ai/ files).
 
 .PARAMETER Micro
-    Enable micro mode (only 3 core .ai/ files: NEXT.md, STATUS.md, LESSONS.md).
+    Enable micro mode (only 5 core .ai/ files: NEXT.md, STATUS.md, LESSONS.md, TEST_LOG.md, MODE_REFERENCE.md).
 
 .PARAMETER SkillSource
     SelfSkill project root (containing skill.md, templates/, adapters/).
     Auto-detected by default.
 
 .PARAMETER Force
-    Force overwrite existing .ai/ files.
+    Force overwrite existing .ai/ files (creates .bak backups before overwriting).
 
 .PARAMETER InstallHook
     Install Git pre-commit hook (Anti-Mock Guard + integrity checks) into .git/hooks/pre-commit.
@@ -45,6 +45,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Track errors for proper exit codes
+$script:MissingTemplates = 0
+$script:MissingAdapters = 0
 
 # Detect SelfSkill source directory
 if (-not $SkillSource) {
@@ -91,8 +95,8 @@ else {
     Write-Host "[=] .ai/ directory exists, skipping existing files" -ForegroundColor Yellow
 }
 
-# Micro mode: only 3 essential files + MODE_REFERENCE.md
-$microFiles = @("NEXT.md", "STATUS.md", "LESSONS.md", "MODE_REFERENCE.md")
+# Micro mode: 5 essential files (TEST_LOG.md required by Mode 4/5)
+$microFiles = @("NEXT.md", "STATUS.md", "LESSONS.md", "TEST_LOG.md", "MODE_REFERENCE.md")
 
 # Core files (both Lite and Full)
 $coreFiles = @("requirements.md", "DESIGN.md", "TASKS.md", "STATUS.md", "NEXT.md", "STEERING.md")
@@ -103,7 +107,14 @@ $fullFiles = @("RULES.md", "TEST_LOG.md", "DECISIONS.md", "LESSONS.md", "EVOLUTI
 # MODE_REFERENCE.md and README.md are always installed (needed by compact adapters)
 $alwaysFiles = @("MODE_REFERENCE.md", "README.md")
 
-# 复制模板文件函数，如果指定了 -Force 则强制覆盖已存在的文件
+# 复制模板文件函数，如果指定了 -Force 则强制覆盖已存在的文件（先备份）
+function Backup-File {
+    param([string]$FilePath)
+    if (Test-Path $FilePath) {
+        Copy-Item $FilePath "${FilePath}.bak" -Force
+    }
+}
+
 function Copy-TemplateFile {
     param([string]$FileName)
     $src = Join-Path $TemplatesDir $FileName
@@ -111,15 +122,17 @@ function Copy-TemplateFile {
     $exists = Test-Path $dst
     if ($Force -or -not $exists) {
         if (Test-Path $src) {
+            if ($exists) { Backup-File $dst }
             Copy-Item $src $dst -Force
             if ($exists) {
-                Write-Host "  [*] .ai/$FileName (overwritten)" -ForegroundColor Green
+                Write-Host "  [*] .ai/$FileName (overwritten, backup as .bak)" -ForegroundColor Green
             } else {
                 Write-Host "  [+] .ai/$FileName" -ForegroundColor Green
             }
         }
         else {
-            Write-Host "  [!] Template missing: $FileName" -ForegroundColor Yellow
+            Write-Host "  [!] Template missing: $FileName" -ForegroundColor Red
+            $script:MissingTemplates++
         }
     }
     else {
@@ -134,15 +147,17 @@ foreach ($file in $alwaysFiles) {
     $dst = Join-Path $AiDir $file
     if (Test-Path $src) {
         $exists = Test-Path $dst
+        if ($exists) { Backup-File $dst }
         Copy-Item $src $dst -Force
         if ($exists) {
-            Write-Host "  [*] .ai/$file (updated)" -ForegroundColor Green
+            Write-Host "  [*] .ai/$file (updated, backup created)" -ForegroundColor Green
         } else {
             Write-Host "  [+] .ai/$file" -ForegroundColor Green
         }
     }
     else {
-        Write-Host "  [!] Template missing: $file" -ForegroundColor Yellow
+        Write-Host "  [!] Template missing: $file" -ForegroundColor Red
+        $script:MissingTemplates++
     }
 }
 
@@ -174,7 +189,16 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
 
     # Check if placeholders exist
     $hasPlaceholders = $rulesContent -match '\{auth_middleware_name\}' -or $rulesContent -match '\{语言 1\}' -or $rulesContent -match '\{spaces / tabs\}'
-    if ($hasPlaceholders) {
+    # Only auto-fill on fresh install (no .bak = file was just created, not overwritten)
+    $isFreshTemplate = $true
+    $bakPath = "${rulesPath}.bak"
+    if (Test-Path $bakPath) {
+        $bakContent = Get-Content $bakPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ($bakContent -and -not ($bakContent -match '\{auth_middleware_name\}')) {
+            $isFreshTemplate = $false
+        }
+    }
+    if ($hasPlaceholders -and $isFreshTemplate) {
         # Read design.md for tech stack inference
         $designPath = Join-Path $AiDir "design.md"
         $designContent = ""
@@ -301,12 +325,14 @@ if ($IDE -eq "auto" -or $IDE -eq "all") {
         $ideInput = $ideInput.Trim()
         
         if ([string]::IsNullOrWhiteSpace($ideInput)) {
-            # Default: detected IDEs only (or all if none detected)
+            # Default: detected IDEs only. If none detected, warn and exit.
             if ($detectedIdes.Count -gt 0) {
                 $ideList = $detectedIdes
             } else {
-                Write-Host "  No IDE detected. Installing all adapters." -ForegroundColor Yellow
-                $ideList = $ideNames
+                Write-Host "  [!] No IDE detected and no selection made." -ForegroundColor Yellow
+                Write-Host "  Please specify with -IDE <list>, e.g.: .\init.ps1 -IDE cursor,cline" -ForegroundColor Yellow
+                Write-Host "  Or use -IDE all to install all adapters." -ForegroundColor Yellow
+                exit 1
             }
         }
         elseif ($ideInput -eq "all") {
@@ -327,8 +353,12 @@ if ($IDE -eq "auto" -or $IDE -eq "all") {
                 }
             }
             if ($ideList.Count -eq 0) {
-                Write-Host "  No valid selection. Installing detected IDEs only." -ForegroundColor Yellow
-                $ideList = if ($detectedIdes.Count -gt 0) { $detectedIdes } else { $ideNames }
+                Write-Host "  [!] No valid selection. Please specify with -IDE <list>." -ForegroundColor Yellow
+                if ($detectedIdes.Count -gt 0) {
+                    $ideList = $detectedIdes
+                } else {
+                    exit 1
+                }
             }
         }
     }
@@ -361,15 +391,17 @@ function Install-Adapter {
             New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
         }
         $exists = Test-Path $DstFile
+        if ($exists) { Backup-File $DstFile }
         Copy-Item $SrcFile $DstFile -Force
         if ($exists) {
-            Write-Host "  [*] $Label (updated)" -ForegroundColor Green
+            Write-Host "  [*] $Label (updated, backup as .bak)" -ForegroundColor Green
         } else {
             Write-Host "  [+] $Label" -ForegroundColor Green
         }
     }
     else {
-        Write-Host "  [!] Adapter template missing: $Label" -ForegroundColor Yellow
+        Write-Host "  [!] Adapter template missing: $Label" -ForegroundColor Red
+        $script:MissingAdapters++
     }
 }
 
@@ -417,10 +449,14 @@ if ($IDE -eq "auto") {
             # Only remove if it's a ProjectOrchestrator adapter
             if (Test-Path $dst) {
                 $content = Get-Content $dst -Raw -ErrorAction SilentlyContinue
-                # Match by content signature OR by filename pattern
-                if ($content -match "ProjectOrchestrator" -or $cfg.Label -match "project-orchestrator") {
+                # Safety: require BOTH the adapter signature (MODE_REFERENCE.md reference)
+                # AND the ProjectOrchestrator name, OR the canonical project-orchestrator filename
+                # This prevents deleting user-authored files that merely mention "ProjectOrchestrator"
+                if (($content -match "ProjectOrchestrator" -and $content -match "MODE_REFERENCE\.md") -or
+                    $cfg.Label -match "project-orchestrator\.(mdc|md)$") {
+                    Backup-File $dst
                     Remove-Item $dst -Force
-                    Write-Host "  [-] $($cfg.Label) (removed — not selected)" -ForegroundColor DarkGray
+                    Write-Host "  [-] $($cfg.Label) (removed — not selected, backup as .bak)" -ForegroundColor DarkGray
                 }
             }
         }
@@ -429,9 +465,10 @@ if ($IDE -eq "auto") {
     $legacyAntigravity = Join-Path $TargetPath "ANTIGRAVITY.md"
     if (Test-Path $legacyAntigravity) {
         $content = Get-Content $legacyAntigravity -Raw -ErrorAction SilentlyContinue
-        if ($content -match "ProjectOrchestrator") {
+        if ($content -match "ProjectOrchestrator" -and $content -match "MODE_REFERENCE\.md") {
+            Backup-File $legacyAntigravity
             Remove-Item $legacyAntigravity -Force
-            Write-Host "  [-] ANTIGRAVITY.md (removed — legacy path, migrated to .agents/skills/)" -ForegroundColor DarkGray
+            Write-Host "  [-] ANTIGRAVITY.md (removed — legacy path, backup as .bak)" -ForegroundColor DarkGray
         }
     }
     # Clean up empty IDE config directories left behind
@@ -644,6 +681,18 @@ echo "✅ [ProjectOrchestrator Linter] Document integrity check passed (v2.0)"
 # ============================================================
 
 Write-Host ""
+if ($script:MissingTemplates -gt 0 -or $script:MissingAdapters -gt 0) {
+    Write-Host "[!] Initialization completed with warnings." -ForegroundColor Yellow
+    if ($script:MissingTemplates -gt 0) {
+        Write-Host "  Missing template files: $($script:MissingTemplates)" -ForegroundColor Red
+    }
+    if ($script:MissingAdapters -gt 0) {
+        Write-Host "  Missing adapter files: $($script:MissingAdapters)" -ForegroundColor Red
+    }
+    Write-Host "  Please check source directory integrity: $SkillSource" -ForegroundColor Yellow
+    exit 1
+}
+
 Write-Host "[OK] Initialization complete!" -ForegroundColor Green
 Write-Host ""
 Write-Host "ProjectOrchestrator Skill v2.0: 7-Mode自动化运作流程" -ForegroundColor Cyan

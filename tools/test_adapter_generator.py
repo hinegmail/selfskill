@@ -94,7 +94,7 @@ You must not:
             (template_dir / "modes.j2").write_text("Modes content")
             (template_dir / "rules.j2").write_text("Rules content")
             (template_dir / "footer.j2").write_text("Footer: {{ version }}")
-            (template_dir / "mode_reference.j2").write_text("Mode Reference: {{ version }}")
+            (template_dir / "mode_reference.j2").write_text("Mode Reference: {{ version }}\nHard Stop AWAITING_VERIFICATION 物理停机\nOne-Card Gate Contract Card frozen 单卡 开工契约 Contract Freezing\nIron Triangle 铁三角 Git Commit commit hash 物理门禁\nAnti-Collusion 防自验作弊 防同谋 Exit Code Assertion Immutability\nAnti-Mock mockData fakeData dummyData sampleData demoData fallbackData 真实数据源铁律 allow-mock")
             
             # Create platforms directory
             platforms_dir = template_dir / "platforms"
@@ -107,6 +107,11 @@ You must not:
                     "{%- include 'base.j2' -%}\n---\n"
                     "{%- include 'modes.j2' -%}\n---\n"
                     "{%- include 'rules.j2' -%}\n---\n"
+                    "Hard Stop AWAITING_VERIFICATION 物理停机\n"
+                    "One-Card Gate Contract Card frozen 单卡 开工契约\n"
+                    "Iron Triangle 铁三角 Git Commit commit hash 物理门禁\n"
+                    "Anti-Collusion 防自验作弊 防同谋 Exit Code Assertion Immutability\n"
+                    "Anti-Mock mockData fakeData dummyData sampleData demoData fallbackData 真实数据源铁律 allow-mock\n"
                     "{%- include 'footer.j2' -%}"
                 )
             

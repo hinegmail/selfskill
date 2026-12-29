@@ -366,6 +366,68 @@ class AdapterValidator:
         return results
 
 
+class AIStateValidator(BaseValidator):
+    """Validates .ai/ state file consistency (P0-15)."""
+
+    def validate(self, content: str, file_path: str) -> Tuple[bool, List[str]]:
+        """
+        Validate .ai/ state files for consistency.
+
+        Checks:
+        - NEXT.md: has current_mode field, has contract approval field
+        - STATUS.md: has current_mode field, TL;DR is not template placeholder
+        - TEST_LOG.md: entries have Exit Code field
+
+        Args:
+            content (str): Content to validate.
+            file_path (str): Path to the file.
+
+        Returns:
+            Tuple[bool, List[str]]: (is_valid, error_messages)
+        """
+        errors = []
+        fname = Path(file_path).name
+
+        if fname == 'NEXT.md':
+            # Check for current_mode field
+            if '当前模式' not in content and 'current_mode' not in content.lower():
+                errors.append("NEXT.md missing '当前模式' (current_mode) field — required for state persistence")
+            # Check for contract approval field
+            if '契约批准' not in content and 'contract_approved' not in content.lower():
+                errors.append("NEXT.md missing '契约批准' (contract approval) field — required for Mode 2 gate")
+
+        elif fname == 'STATUS.md':
+            # Check for current_mode field in TL;DR or Core Metrics
+            if '当前模式' not in content and 'current_mode' not in content.lower():
+                errors.append("STATUS.md missing '当前模式' (current_mode) field — required for state persistence")
+            # Check TL;DR is not template placeholder
+            tldr_match = re.search(r'## TL;DR\s*\n>?\s*(.+?)(?:\n\n|\n---)', content, re.DOTALL)
+            if tldr_match:
+                tldr_text = tldr_match.group(1).strip()
+                if tldr_text.startswith('{') and '待' in tldr_text:
+                    errors.append("STATUS.md TL;DR is still a template placeholder — Mode 0 should fill it")
+
+        elif fname == 'TEST_LOG.md':
+            # Check that entries have Exit Code field (only if entries exist beyond template)
+            # Look for actual entries (lines starting with ## [)
+            entries = re.findall(r'## \[.+?\] Task .+?: .+?', content)
+            if entries:
+                # Check if any entry lacks Exit Code
+                for entry in entries:
+                    # Find the block for this entry
+                    idx = content.find(entry)
+                    next_entry_idx = content.find('\n## [', idx + 1)
+                    if next_entry_idx == -1:
+                        block = content[idx:]
+                    else:
+                        block = content[idx:next_entry_idx]
+                    if 'Exit Code' not in block:
+                        errors.append(f"TEST_LOG.md entry '{entry[:50]}...' missing 'Exit Code' field")
+                        break  # Report only first occurrence
+
+        return len(errors) == 0, errors
+
+
 # CLI Interface
 import click
 
