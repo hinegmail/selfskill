@@ -39,7 +39,13 @@ You must follow these modes sequentially unless the user explicitly requests a s
 
 1. Read `.ai/STATUS.md` (first 10 lines). If `.ai/STEERING.md` exists, read its first 10 lines as well (**Micro Mode**: `.ai/STEERING.md` and `.ai/TASKS.md` do not exist — skip reading `STEERING.md`).
 2. Scan for template placeholder patterns: `{待`, `0 / 0 任务`, `项目名称` as literal text, `{待填写}`, `{待提取}`, `[Milestone 1]` with no real name, `{auth_middleware_name}`, `{语言`, `{spaces`, `{e.g.`. Scan across `STATUS.md`, `NEXT.md`, and (if present) `STEERING.md` and `RULES.md`.
-3. **If ANY placeholder is found** → Immediately enter **Mode 0: Initialization** (auto-extraction). Do NOT proceed to Mode 1 or any other mode. Do NOT output an audit report. Do NOT ask "what would you like to do?" — just execute Mode 0 auto-extraction directly.
+   **Exclusion zones** (do NOT flag these as placeholders):
+   - `NEXT.md` **§冻结开工契约** section: `{待 Mode 2 填入}` patterns are expected in the empty contract card written by Mode 5. These are NOT initialization placeholders.
+   - `STATUS.md` **§审计台账 (Audit Trail)** table: `{待结项填充}` is an expected empty-table placeholder.
+   - `NEXT.md` **§状态流转记录** checkboxes: `[ ]` items are expected uncompleted mode trackers.
+   Only flag placeholders in STATUS.md core metrics, STEERING.md project identity, RULES.md coding conventions, and NEXT.md active task header (Task ID / Title / Phase fields).
+3. **If ANY placeholder is found** (excluding the zones above) → Immediately enter **Mode 0: Initialization** (auto-extraction). Do NOT proceed to Mode 1 or any other mode. Do NOT output an audit report. Do NOT ask "what would you like to do?" — just execute Mode 0 auto-extraction directly.
+   **Mode 0 must clear** all flagged placeholders including the NEXT.md contract zone and STATUS.md audit trail placeholder before completing. Mode 0 fills the active task header and leaves the contract zone as `{待 Mode 2 填入}` (expected), but clears `{待结项填充}` from STATUS.md audit trail (replaces with empty table header only).
 4. **If NO placeholders found** → Continue to the normal mode flow below.
 
 > This check is **mandatory and non-negotiable**. It must run every time a conversation starts, before anything else. If you skip this check, all downstream modes will operate on empty/template data and produce incorrect results.
@@ -111,8 +117,8 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
 
 **Actions**:
 1. **TL;DR First Read (Token Economy)**:
-   - Read the `## TL;DR` section of `.ai/STATUS.md` first (first 5 lines only).
-   - If TL;DR indicates "no changes since last session" and `last_audit_timestamp` is recent, skip the full STATUS.md read.
+   - Read the `## TL;DR` section of `.ai/STATUS.md` first (first 15 lines — must include TL;DR + Core Metrics to access `last_audit_timestamp` and `current_mode`).
+   - If TL;DR indicates "no changes since last session" and `last_audit_timestamp` is recent (read from Core Metrics section, ~line 14), skip the full STATUS.md read.
    - **Micro Mode shortcut**: If only `NEXT.md` + `STATUS.md` exist in `.ai/`, skip STEERING.md, skip timestamp check. Read STATUS.md TL;DR only.
 2. **Timestamp-based Smart Load (时间戳智能审计过滤)**:
    - Read `.ai/STATUS.md` full content if TL;DR check above determined a full read is needed. Retrieve the `last_audit_timestamp` value (format: `YYYY-MM-DDTHH:MM:SSZ`).
@@ -161,7 +167,7 @@ Confirm the auto-extracted content (or answer the wizard questions), then enter 
    - If running in Micro Mode (only `NEXT.md` + `STATUS.md` + `LESSONS.md` exist), evaluate the active task's complexity:
      - **Upgrade signal**: The task description in NEXT.md contains **≥ 3 acceptance criteria** OR references **> 5 files** OR involves multi-step phases (e.g., "first do X, then do Y").
      - **Action when upgrade signal triggers**: Output a prominent recommendation:
-       > ⚠️ [Mode Upgrade Suggestion] This task has grown beyond Micro Mode scope (N criteria, M files). Consider upgrading to Lite Mode by running: `init.ps1 -Lite -Force` (Windows) or `./init.sh --lite --force` (macOS/Linux). This will add planning files (requirements.md, DESIGN.md, TASKS.md, STEERING.md) without overwriting existing ones.
+       > ⚠️ [Mode Upgrade Suggestion] This task has grown beyond Micro Mode scope (N criteria, M files). Consider upgrading to Lite Mode by running: `init.ps1 -Lite -Force` (Windows) or `./init.sh --lite --force` (macOS/Linux). This will add planning files (requirements.md, DESIGN.md, TASKS.md, STEERING.md). **Note: `-Force` will overwrite existing .ai/ template files (with .bak backups). To only add missing files without overwriting, run without `-Force`.**
      - Do **not** force the upgrade — proceed with Micro Mode if the user confirms, but warn that planning files will be unavailable.
 9. Output the audit report.
 10. **Do not modify any code files.**
@@ -337,10 +343,13 @@ Task Planning
 
 ✋ **实现已完成，已进入物理停机状态 (Awaiting Verification)！**
 
+**[STATE PERSISTED]** Updated `.ai/NEXT.md` → `当前模式: Mode 3 (AWAITING_VERIFICATION)`
+
 请选择下一步操作：
 1. 回复 **"运行测试"** / **"执行验证"** → 进入 Mode 4 运行自动化验证
-2. 回复 **"测试通过"**（附带测试结果） → 进入 Mode 5 进行物理收口与 Git 提交
-3. 回复 **"需要修改"** → 继续在 Mode 3 调整代码
+2. 回复 **"需要修改"** → 继续在 Mode 3 调整代码
+
+> ⚠️ **Mode 4 validation is required before Mode 5.** Text-only "tests passed" claims without Mode 4 execution will NOT be accepted for closeout.
 ```
 
 ### Mode 4: Validation & Anti-Collusion Test（分级验证与防作弊测试）
@@ -425,6 +434,9 @@ Task Planning
 **Trigger**: Validation passed in Mode 4 and user confirms; or user says "测试通过 / 阶段完成 / 收口 / closeout / tests passed".
 
 **Precondition**: **Mode 5 Iron Triangle Gate (铁三角门禁 - 三者必须同时满足)**:
+
+> ⚠️ **Mode 4 validation is a mandatory precondition.** If Mode 4 has not been executed (no TEST_LOG.md entry with Exit Code 0 for this task), Mode 5 **must be refused**. Text-only "tests passed" claims without Mode 4 execution will NOT be accepted.
+
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                  Mode 5 铁三角物理门禁 (Iron Triangle)         │
@@ -432,13 +444,19 @@ Task Planning
 │ 1. 物理变更存在: git status / git ls-files 确认代码文件落盘      │
 │ 2. 真实测试绿灯: TEST_LOG.md 具备 Exit Code 0 真实执行凭证      │
 │ 3. Git Commit 就绪: 具备真实的 commit hash，杜绝空气交付       │
+│                                                           │
+│ ★ 契约完整性: NEXT.md 冻结契约的验收断言必须全部 [x] 标记    │
+│ ★ 防同谋自验: 测试不得由实现者本人单独验证（需用户确认或CI） │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 **Actions & Document Alignments**:
-1. **Git Commit & Evidence Extraction**:
-   - Ensure all changes for current task are staged and committed: `git add . && git commit -m "feat({scope}): complete task {ID}"`.
-   - Retrieve current commit hash via `git rev-parse --short HEAD`.
+1. **Git Commit & Evidence Extraction (Two-Stage Commit)**:
+   - **Stage 1 — Code Commit**: Stage ONLY the code files changed in this task (use `git add` with explicit file paths from the Mode 2 contract scope, NOT `git add .`). Commit: `git commit -m "feat({scope}): complete task {ID}"`.
+   - Retrieve code commit hash: `git rev-parse --short HEAD`.
+   - **Stage 2 — Docs Commit**: After updating all `.ai/` files (steps 2-5 below), stage `.ai/TASKS.md`, `.ai/STATUS.md`, `.ai/NEXT.md`, `.ai/TEST_LOG.md`, `.ai/LESSONS.md` and commit: `git commit -m "docs({scope}): closeout task {ID}"`.
+   - For non-git projects: Record a synthetic hash (e.g., `nogit-{timestamp}`) and skip commit commands.
+   - If pre-commit hook rejects: fix the issue and retry. Do NOT bypass the hook.
 2. **Update `.ai/TASKS.md` (BLOCKING)**:
    - Mark completed task as `[x]` and record the `Git Commit Hash` and `Completed Timestamp`.
 3. **Update `.ai/STATUS.md` (BLOCKING)**:
@@ -540,6 +558,7 @@ Task Planning
 | 范围 | 项目特定 / 通用 |
 | 需要审批 | 是 |
 | 状态 | Proposed |
+```
 
 ---
 
@@ -549,12 +568,20 @@ Task Planning
 
 **Actions**:
 1. **Locate & Verify**: Find the specified proposal ID (e.g., `PROPOSAL-NNNN`) in `.ai/EVOLUTION_PROPOSALS.md`. Check that its current status is `Proposed` or `Approved`.
-2. **Extract Changes**: Parse the exact text patches, file paths, and target lines defined in the proposal.
-3. **Execute modifications**: Read the target file, apply the changes precisely, and ensure file structural integrity and syntax correctness.
-4. **Update Proposal Status**: Modify the proposal's status field in `.ai/EVOLUTION_PROPOSALS.md` from `Proposed/Approved` to `Applied`.
+2. **Extract Changes**: Parse the exact text patches, file paths, and target lines defined in the proposal. The proposal **must contain** an `### Exact Patch` section with:
+   - Target file path
+   - Search text (exact string to find)
+   - Replacement text (exact string to replace with)
+   - If the proposal lacks an exact patch section, **refuse to apply** and ask the user to amend the proposal with precise patch instructions.
+3. **Execute modifications**: Read the target file, apply the changes precisely using the exact patch, and ensure file structural integrity and syntax correctness.
+4. **Update Proposal Status**: Modify the proposal's status field in `.ai/EVOLUTION_PROPOSALS.md`:
+   - `Proposed` → `Approved` (when user says "批准提案 [ID]" or "approve [ID]")
+   - `Approved` → `Applied` (when user says "应用提案 [ID]" or "apply [ID]")
+   - `Proposed` → `Applied` (when user says "批准并执行 [ID]" — combined approve+apply)
+   - `Rejected` (when user says "拒绝提案 [ID]" or "reject [ID]")
+   - **State machine**: `Proposed` → `Approved` → `Applied` (or `Proposed` → `Rejected`). Cannot apply a `Rejected` proposal.
 5. **Trigger Compile Hook**: If the modified file is this Skill itself (within the `selfskill` codebase), proactively notify the user or execute `python tools/adapter_generator.py` to regenerate all IDE-specific adapters, keeping rules in sync.
 6. **Log Evolution**: Document the modification in the required `EVOLUTION_LOG` block.
-```
 
 ---
 
@@ -607,7 +634,7 @@ Before implementation, validate `.ai/NEXT.md`. **Implementation is forbidden** i
 
 ### 🧬 Token Economy & Context Chunking (按需读取优化)
 To save API costs and prevent compliance decay in long conversations:
-- **STATUS.md TL;DR First**: In Mode 1, read the `## TL;DR` section of STATUS.md first (first 5 lines). If TL;DR indicates no changes since last session, skip the full STATUS.md read.
+- **STATUS.md TL;DR First**: In Mode 1, read the `## TL;DR` section of STATUS.md first (first 15 lines — must reach `last_audit_timestamp` in Core Metrics). If TL;DR indicates no changes since last session, skip the full STATUS.md read.
 - **Phase Audit Sync**: AI **must** read `.ai/STEERING.md` at every conversation startup — this file is never skipped. Read `.ai/requirements.md` and `.ai/DESIGN.md` only when timestamp comparison (Mode 1, §4.1) determines they have been modified.
 - **Chapter-Anchor Navigation (锚点分块读取)**: When a large file (`.ai/requirements.md`, `.ai/DESIGN.md`) must be read, **never load it in full**. First locate the target chapter by searching for its heading anchor (from `STEERING.md §4 index`), then read only from that heading to the next same-level heading. This applies to any file requiring focused section retrieval.
 - **On-Demand Skip**: In Mode 3 (Implementation), Mode 4 (Validation), and Mode 5 (Closeout), if `.ai/requirements.md` and `.ai/DESIGN.md` have no pending changes, the AI **must skip reading them**. Keep only `STATUS.md`, `NEXT.md`, and `TEST_LOG.md` in the active context.
@@ -696,7 +723,7 @@ Every write-back to `.ai/` files must include this log block at the end of the r
 
   # === 1. NEXT.md and TASKS.md consistency ===
   if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
-    ACTIVE_TASK=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/NEXT.md | head -n 1)
+    ACTIVE_TASK=$(grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" .ai/NEXT.md | head -n 1)
     if [ ! -z "$ACTIVE_TASK" ]; then
       # If task is marked complete [x] in TASKS.md but is still listed as Active in NEXT.md
       if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
@@ -719,7 +746,7 @@ Every write-back to `.ai/` files must include this log block at the end of the r
   # === 3. v2.0: STATUS.md Audit Trail must contain Git Commit Hash ===
   if [ -f ".ai/STATUS.md" ] && [ -f ".ai/TASKS.md" ]; then
     # Find tasks marked [x] in TASKS.md
-    COMPLETED_TASKS=$(grep -oE "Task [0-9]+\.[0-9]+" .ai/TASKS.md | while read task; do
+    COMPLETED_TASKS=$(grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" .ai/TASKS.md | while read task; do
       if grep -q "\[x\] $task" .ai/TASKS.md; then echo "$task"; fi
     done)
     if [ ! -z "$COMPLETED_TASKS" ]; then
@@ -745,7 +772,7 @@ Every write-back to `.ai/` files must include this log block at the end of the r
     while IFS= read -r line; do
       if echo "$line" | grep -q "\[x\]"; then
         if ! echo "$line" | grep -qE "[0-9a-f]{7,40}"; then
-          TASK_ID=$(echo "$line" | grep -oE "Task [0-9]+\.[0-9]+" || echo "unknown")
+          TASK_ID=$(echo "$line" | grep -oE "Task [0-9a-z]+[.-][0-9a-z]+" || echo "unknown")
           echo "⚠️ [ProjectOrchestrator Linter] v2.0 Warning: $TASK_ID is marked [x] but has no Git Commit Hash binding."
           echo "Run Mode 5: Phase Closeout to bind the commit hash."
         fi

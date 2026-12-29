@@ -16,8 +16,10 @@
 > 任务状态标记约定：
 > - `[ ]` — 未开始 (Not started)
 > - `[~]` — 开发中 (In progress)
-> - `[x]` — 已完成且通过验证 (Completed)
+> - `[x]` — 已完成且通过验证 (Completed) — **必须附带 Git Commit Hash**
 > - `[!]` — 挂起/被阻塞 (Blocked)
+>
+> **已完成任务格式**: `[x] Task N.N: 任务名称 — commit: {hash} ({ISO-8601 date})`
 
 ### Phase 1: 基础设施与框架搭建
 

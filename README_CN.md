@@ -19,7 +19,7 @@
 | 🧬**提案制进化**          | LESSONS 可自动积累，规则与 Skill 进化经用户审批后可由 AI 自动应用（通过 Mode 6.5）                                      |
 | 📂\*\*`.ai/` 单一事实来源\*\* | 所有项目认知存文件，新对话即可完美恢复上下文                                                                            |
 | 🔌**多 IDE 适配**         | 一份 Skill 适配 Cursor / Cline / Windsurf / Claude Code / Gemini 等                                                     |
-| ⚖️**轻重分层**          | 三级项目模式：**微型**（3 文件，快速脚本）、**轻量**（6 文件，小项目）、**完整**（11 文件，团队项目） |
+| ⚖️**轻重分层**          | 三级项目模式：**微型**（5 文件，快速脚本）、**轻量**（7 文件，小项目）、**完整**（12 文件，团队项目） |
 
 \---
 
@@ -100,7 +100,7 @@ ProjectOrchestrator 已配置为标准技能，位于 `.agents/skills/project-or
 - 🐱 **Lite**：个人项目、原型、周末实验 → `init.ps1 -Lite` / `init.sh --lite`
 - 🐘 **Full**：正式项目、团队协作、长期维护 → `init.ps1` / `init.sh`
 
-> 💡 可以先用 Micro 起步，后续再升级。init 脚本加 `-Force` 参数会补充缺失文件，不会覆盖已有文件。
+> 💡 可以先用 Micro 起步，后续再升级。init 脚本加 `-Force` 参数会强制覆盖已存在的 `.ai/` 模板文件（覆盖前自动创建 `.bak` 备份）。不加 `-Force` 时，已存在的文件会被跳过。
 
 ### 2\. 编辑 `.ai/` 文件
 
@@ -162,7 +162,7 @@ ProjectOrchestrator/
 │   ├── cursor.mdc               # Cursor 新格式 (.cursor/rules/)
 │   ├── cursorrules              # Cursor 传统格式 (.cursorrules)
 │   ├── clinerules.md            # Cline / RooCode (.clinerules/)
-│   ├── guide.md                 # Gemini Code Assist (.gemini/)
+│   ├── gemini_styleguide.md     # Gemini Code Assist (.gemini/)
 │   ├── ANTIGRAVITY.md           # Antigravity Agent
 │   ├── KIRO_AGENT.md            # Kiro AI Agent
 └───── AGENTS.md                 # 通用格式 (AGENTS.md)
@@ -181,7 +181,7 @@ ProjectOrchestrator/
 | **Windsurf**                            | `windsurfrules.md`     | `.windsurfrules`                               |
 | **Claude Code**                         | `CLAUDE.md`            | `CLAUDE.md` (项目根目录)                       |
 | **Gemini Code Assist**                  | `gemini_styleguide.md` | `.gemini/styleguide.md`                        |
-| **Antigravity** (Google DeepMind Agent) | `ANTIGRAVITY.md`       | `ANTIGRAVITY.md` (项目根目录)                  |
+| **Antigravity** (Google DeepMind Agent) | `ANTIGRAVITY.md`       | `.agents/skills/project-orchestrator/SKILL.md` |
 | **Kiro AI Agent**                       | `KIRO_AGENT.md`        | `KIRO_AGENT.md` (项目根目录)                   |
 | **通用**                                | `AGENTS.md`            | `AGENTS.md` (项目根目录)                       |
 
