@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     ProjectOrchestrator initialization script (Windows PowerShell)
 
@@ -49,6 +49,8 @@ $ErrorActionPreference = "Stop"
 # Track errors for proper exit codes
 $script:MissingTemplates = 0
 $script:MissingAdapters = 0
+$script:UnknownIdes = 0
+$script:HookErrors = 0
 
 # Detect SelfSkill source directory
 if (-not $SkillSource) {
@@ -214,7 +216,12 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
             }
         }
 
-        # Heuristic: detect primary language from design content
+        # Only auto-fill if DESIGN.md exists and is NOT an unfilled template
+        $designIsReal = (-not [string]::IsNullOrWhiteSpace($designContent)) -and -not ($designContent -match '(?m)^# 项目名称|\[如 React|\[简述系统整体架构设计|\{项目名称\}|\{待填写\}|\{服务名称\}|\{核心技术选型\}')
+        if (-not $designIsReal) {
+            Write-Host "  [=] RULES.md kept template placeholders (DESIGN.md not filled yet, wait for Mode 0)" -ForegroundColor Yellow
+        }
+        else {
         $lang = "Python"; $style = "PEP 8 + mypy 类型检查"; $indent = "4 spaces"
         if ($designContent -match "TypeScript|React|Vue|Angular") {
             $lang = "TypeScript"; $style = "ESLint + Prettier"; $indent = "2 spaces"
@@ -222,7 +229,7 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
             $lang = "Go"; $style = "gofmt + go vet"; $indent = "tabs"
         } elseif ($designContent -match "Rust") {
             $lang = "Rust"; $style = "rustfmt + clippy"; $indent = "4 spaces"
-        } elseif ($designContent -match "Java|Spring") {
+        } elseif ($designContent -match "\bJava\b|\bSpring\b") {
             $lang = "Java"; $style = "Google Java Style + Checkstyle"; $indent = "4 spaces"
         }
 
@@ -245,6 +252,7 @@ if ((Test-Path $rulesPath) -and -not $Micro) {
 
         Set-Content $rulesPath -Value $rulesContent -Encoding UTF8 -NoNewline
         Write-Host "  [+] RULES.md placeholders auto-filled (lang=$lang, auth=$authMiddleware)" -ForegroundColor Green
+        }
     }
 }
 
@@ -424,9 +432,10 @@ function Install-SkillFiles {
     $skillDst = Join-Path $TargetPath "skill.md"
     if (Test-Path $skillSrc) {
         $exists = Test-Path $skillDst
+        if ($exists) { Backup-File $skillDst }
         Copy-Item $skillSrc $skillDst -Force
         if ($exists) {
-            Write-Host "  [*] skill.md (updated)" -ForegroundColor Green
+            Write-Host "  [*] skill.md (updated, backup as .bak)" -ForegroundColor Green
         } else {
             Write-Host "  [+] skill.md" -ForegroundColor Green
         }
@@ -448,7 +457,8 @@ foreach ($ideItem in $ideList) {
         $installedAdapters += $key
     }
     else {
-        Write-Host "  [!] Unknown IDE: $ideItem" -ForegroundColor Yellow
+        Write-Host "  [!] Unknown IDE: $ideItem" -ForegroundColor Red
+        $script:UnknownIdes++
     }
 }
 
@@ -590,8 +600,9 @@ if ($InstallHook) {
     $GitDir = Join-Path $TargetPath ".git"
     if (-not (Test-Path $GitDir -PathType Container)) {
         Write-Host ""
-        Write-Host "⚠️  -InstallHook: No .git directory found at $TargetPath" -ForegroundColor Yellow
+        Write-Host "❌  -InstallHook: No .git directory found at $TargetPath" -ForegroundColor Red
         Write-Host "   Initialize a git repository first: git init"
+        $script:HookErrors++
     } else {
         $HookFile = Join-Path $GitDir "hooks\pre-commit"
         $HookContent = @'
@@ -606,7 +617,7 @@ HAS_ERROR=0
 if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
   ACTIVE_TASK=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/NEXT.md | head -n 1)
   if [ ! -z "$ACTIVE_TASK" ]; then
-    if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
+    if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md; then
       echo "❌ [ProjectOrchestrator Linter] Integrity Error: $ACTIVE_TASK is marked complete [x] in TASKS.md but is still set as Active in NEXT.md!"
       echo "Please update NEXT.md to set the next active task before committing."
       HAS_ERROR=1
@@ -680,6 +691,10 @@ echo "✅ [ProjectOrchestrator Linter] Document integrity check passed (v2.0)"
         if (-not (Test-Path $HooksDir)) {
             New-Item -ItemType Directory -Path $HooksDir -Force | Out-Null
         }
+        if (Test-Path $HookFile) {
+            Backup-File $HookFile
+            Write-Host "  [*] Existing pre-commit hook backed up as pre-commit.bak" -ForegroundColor Green
+        }
         $HookContentLF = $HookContent -replace "`r`n", "`n"
         $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($HookFile, $HookContentLF, $Utf8NoBom)
@@ -694,15 +709,21 @@ echo "✅ [ProjectOrchestrator Linter] Document integrity check passed (v2.0)"
 # ============================================================
 
 Write-Host ""
-if ($script:MissingTemplates -gt 0 -or $script:MissingAdapters -gt 0) {
-    Write-Host "[!] Initialization completed with warnings." -ForegroundColor Yellow
+if ($script:MissingTemplates -gt 0 -or $script:MissingAdapters -gt 0 -or $script:UnknownIdes -gt 0 -or $script:HookErrors -gt 0) {
+    Write-Host "[!] Initialization completed with errors." -ForegroundColor Red
     if ($script:MissingTemplates -gt 0) {
         Write-Host "  Missing template files: $($script:MissingTemplates)" -ForegroundColor Red
     }
     if ($script:MissingAdapters -gt 0) {
         Write-Host "  Missing adapter files: $($script:MissingAdapters)" -ForegroundColor Red
     }
-    Write-Host "  Please check source directory integrity: $SkillSource" -ForegroundColor Yellow
+    if ($script:UnknownIdes -gt 0) {
+        Write-Host "  Unknown IDE values: $($script:UnknownIdes)" -ForegroundColor Red
+    }
+    if ($script:HookErrors -gt 0) {
+        Write-Host "  Hook install errors (missing .git): $($script:HookErrors)" -ForegroundColor Red
+    }
+    Write-Host "  Please check source directory integrity and arguments: $SkillSource" -ForegroundColor Yellow
     exit 1
 }
 

@@ -383,6 +383,53 @@ class TestAIStateValidator:
         assert is_valid is False
         assert "Exit Code" in errors[0]
 
+    def test_test_log_md_nonzero_exit_code_fails(self):
+        from validators import AIStateValidator
+        content = """# TEST_LOG
+
+## [2026-12-29] Task 1.1: Smoke test
+- **Exit Code**: 1
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/TEST_LOG.md")
+        assert is_valid is False
+        assert "non-zero Exit Code" in errors[0]
+
+    def test_test_log_md_retest_zero_passes(self):
+        from validators import AIStateValidator
+        content = """# TEST_LOG
+
+## [2026-12-29] Task 1.1: Smoke test
+- **Exit Code**: 1
+- **复测 Exit Code**: 0
+"""
+        is_valid, errors = AIStateValidator().validate(content, ".ai/TEST_LOG.md")
+        assert is_valid is True
+        assert errors == []
+
+    def test_validate_directory_empty_fails(self, tmp_path):
+        from validators import AIStateValidator
+        is_valid, errors = AIStateValidator().validate_directory(str(tmp_path))
+        assert is_valid is False
+        assert any("NEXT.md" in e for e in errors)
+        assert any("STATUS.md" in e for e in errors)
+
+    def test_validate_directory_mode_mismatch_fails(self, tmp_path):
+        from validators import AIStateValidator
+        (tmp_path / "NEXT.md").write_text("* **当前模式**: Mode 3 (IN_PROGRESS)\n* **契约状态**: APPROVED\n", encoding="utf-8")
+        (tmp_path / "STATUS.md").write_text("# STATUS\n\n## TL;DR\n> Active.\n\n---\n* **当前模式 (current_mode)**: Mode 1 (CONTEXT_AUDIT)\n", encoding="utf-8")
+        is_valid, errors = AIStateValidator().validate_directory(str(tmp_path))
+        assert is_valid is False
+        assert any("Mode mismatch" in e for e in errors)
+
+    def test_validate_directory_consistent_passes(self, tmp_path):
+        from validators import AIStateValidator
+        (tmp_path / "NEXT.md").write_text("* **当前模式**: Mode 1 (CONTEXT_AUDIT)\n* **契约状态**: DRAFT\n", encoding="utf-8")
+        (tmp_path / "STATUS.md").write_text("# STATUS\n\n## TL;DR\n> Active.\n\n---\n* **当前模式 (current_mode)**: Mode 1 (CONTEXT_AUDIT)\n", encoding="utf-8")
+        (tmp_path / "TEST_LOG.md").write_text("# TEST_LOG\n\n## [2026-12-29] Task 1.1: Ok\n- **Exit Code**: 0\n", encoding="utf-8")
+        is_valid, errors = AIStateValidator().validate_directory(str(tmp_path))
+        assert is_valid is True
+        assert errors == []
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v', '--cov=validators'])

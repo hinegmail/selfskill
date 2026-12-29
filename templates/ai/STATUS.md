@@ -3,7 +3,7 @@
 ## TL;DR
 > {一句话状态摘要，每次收口时更新。例："Task 1a-101 projects 表 DDL 已完成并通过物理测试，进入 Task 1a-102。"}
 >
-> **当前模式**: Mode 1 (CONTEXT_AUDIT) | **最后更新**: {待更新}
+> **最后更新**: {YYYY-MM-DD}
 
 ---
 

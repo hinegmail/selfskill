@@ -33,11 +33,10 @@ ProjectOrchestrator 已配置为标准技能，位于 `.agents/skills/project-or
 
 ```
 .agents/skills/project-orchestrator/
-├── SKILL.md                  # 核心技能文件（YAML frontmatter + 精简指令）
-└── references/               # 按需加载的参考文档
-    ├── mode-reference.md     # 完整模式输出模板（Mode 0-6.5）
-    └── forbidden-behaviors.md # 禁止行为清单 + Git Hook 脚本
+└── SKILL.md                  # 标准技能入口（YAML frontmatter + 精简指令）
 ```
+
+完整模式输出模板位于 `.ai/MODE_REFERENCE.md`（由 `skill.md` 自动生成并由 `init.sh` / `init.ps1` 安装）。
 
 只需开启对话并输入触发词如 **"继续项目"** / **"continue"**，技能会根据 YAML `description` 字段自动激活。
 
@@ -138,10 +137,7 @@ ProjectOrchestrator/
 ├── skill.md                     # 核心 Skill（完整版，唯一事实来源）
 ├── .agents/skills/               # 标准技能目录（按需激活）
 │   └── project-orchestrator/
-│       ├── SKILL.md              # 技能文件（YAML frontmatter，自动发现）
-│       └── references/           # 按需加载参考文档
-│           ├── mode-reference.md       # 完整模式输出模板
-│           └── forbidden-behaviors.md  # 禁止行为 + Git Hook
+│       └── SKILL.md              # 技能入口文件（YAML frontmatter，自动发现）
 ├── README.md                    # 本文件
 ├── init.ps1                     # Windows 初始化脚本
 ├── init.sh                      # macOS/Linux 初始化脚本
@@ -230,7 +226,7 @@ ProjectOrchestrator/
 
 | | 完整模式 | 轻量模式 |
 | |--|---------|
-| **文件数** | 10 个 | 5 个 |
+| **文件数** | 11 + 参考/说明 | 7 (含 TEST_LOG) + 参考/说明 |
 | **适合** | 团队项目、中大型项目 | 个人项目、小型项目 |
 | **七模式引擎** | ✅ | ✅ |
 | **NEXT.md 闸门** | ✅ | ✅ |
@@ -240,7 +236,7 @@ ProjectOrchestrator/
 | **防同谋自验 (v2.0)** | ✅ | ✅ |
 | **EVOLUTION\_LOG** | ✅ | ✅ |
 | **RULES.md** | ✅ | ❌ |
-| **TEST\_LOG.md** | ✅ | ❌ |
+| **TEST\_LOG.md** | ✅ | ✅ |
 | **DECISIONS.md** | ✅ | ❌ |
 | **LESSONS.md** | ✅ | ❌ |
 | **EVOLUTION\_PROPOSALS** | ✅ | ❌ |

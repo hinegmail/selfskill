@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import List, Tuple, Dict
+from typing import List, Tuple, Dict, Optional
 from abc import ABC, abstractmethod
 
 
@@ -369,38 +369,33 @@ class AdapterValidator:
 class AIStateValidator(BaseValidator):
     """Validates .ai/ state file consistency (P0-15)."""
 
+    @staticmethod
+    def _extract_mode_number(content: str) -> Optional[str]:
+        match = re.search(r'(?:当前模式|current_mode)[^\n]*?(Mode\s+\d+(?:\.\d+)?)', content, re.IGNORECASE)
+        return match.group(1) if match else None
+
     def validate(self, content: str, file_path: str) -> Tuple[bool, List[str]]:
         """
         Validate .ai/ state files for consistency.
 
         Checks:
-        - NEXT.md: has current_mode field, has contract approval field
+        - NEXT.md: has current_mode field, has contract_status/契约批准 field
         - STATUS.md: has current_mode field, TL;DR is not template placeholder
-        - TEST_LOG.md: entries have Exit Code field
-
-        Args:
-            content (str): Content to validate.
-            file_path (str): Path to the file.
-
-        Returns:
-            Tuple[bool, List[str]]: (is_valid, error_messages)
+        - TEST_LOG.md: entries have Exit Code field and latest entry did not fail unrecovered
         """
         errors = []
         fname = Path(file_path).name
 
         if fname == 'NEXT.md':
-            # Check for current_mode field
             if '当前模式' not in content and 'current_mode' not in content.lower():
                 errors.append("NEXT.md missing '当前模式' (current_mode) field — required for state persistence")
-            # Check for contract approval field
-            if '契约批准' not in content and 'contract_approved' not in content.lower():
-                errors.append("NEXT.md missing '契约批准' (contract approval) field — required for Mode 2 gate")
+            if ('契约状态' not in content and 'contract_status' not in content.lower()
+                    and '契约批准' not in content and 'contract_approved' not in content.lower()):
+                errors.append("NEXT.md missing '契约状态' (contract_status) field — required for Mode 2 gate")
 
         elif fname == 'STATUS.md':
-            # Check for current_mode field in TL;DR or Core Metrics
             if '当前模式' not in content and 'current_mode' not in content.lower():
                 errors.append("STATUS.md missing '当前模式' (current_mode) field — required for state persistence")
-            # Check TL;DR is not template placeholder
             tldr_match = re.search(r'## TL;DR\s*\n>?\s*(.+?)(?:\n\n|\n---)', content, re.DOTALL)
             if tldr_match:
                 tldr_text = tldr_match.group(1).strip()
@@ -408,22 +403,56 @@ class AIStateValidator(BaseValidator):
                     errors.append("STATUS.md TL;DR is still a template placeholder — Mode 0 should fill it")
 
         elif fname == 'TEST_LOG.md':
-            # Check that entries have Exit Code field (only if entries exist beyond template)
-            # Look for actual entries (lines starting with ## [)
-            entries = re.findall(r'## \[.+?\] Task .+?: .+?', content)
+            entries = list(re.finditer(r'## \[.+?\] Task .+?: .+?', content))
             if entries:
-                # Check if any entry lacks Exit Code
-                for entry in entries:
-                    # Find the block for this entry
-                    idx = content.find(entry)
-                    next_entry_idx = content.find('\n## [', idx + 1)
-                    if next_entry_idx == -1:
-                        block = content[idx:]
-                    else:
-                        block = content[idx:next_entry_idx]
+                for idx_e, match in enumerate(entries):
+                    start = match.start()
+                    end = entries[idx_e + 1].start() if idx_e + 1 < len(entries) else len(content)
+                    block = content[start:end]
                     if 'Exit Code' not in block:
-                        errors.append(f"TEST_LOG.md entry '{entry[:50]}...' missing 'Exit Code' field")
-                        break  # Report only first occurrence
+                        errors.append(f"TEST_LOG.md entry '{match.group(0)[:50]}...' missing 'Exit Code' field")
+                        break
+                    if idx_e == 0:
+                        # Latest entry (newest-first): reject non-zero Exit Code unless retest passed with 0
+                        ec_match = re.search(r'Exit Code\**:\s*([0-9]+)', block)
+                        retest_match = re.search(r'复测 Exit Code\**:\s*([0-9]+)', block)
+                        if ec_match and ec_match.group(1) != '0':
+                            if not (retest_match and retest_match.group(1) == '0'):
+                                errors.append(f"TEST_LOG.md latest entry has non-zero Exit Code: {ec_match.group(1)}")
+
+        return len(errors) == 0, errors
+
+    def validate_directory(self, ai_dir: str) -> Tuple[bool, List[str]]:
+        """Validate all required .ai/ state files and cross-file consistency."""
+        target_dir = Path(ai_dir)
+        errors: List[str] = []
+
+        if not target_dir.exists() or not target_dir.is_dir():
+            return False, [f"Directory not found: {ai_dir}"]
+
+        # Require core state files (reject empty directories)
+        for required in ('NEXT.md', 'STATUS.md'):
+            if not (target_dir / required).exists():
+                errors.append(f"Missing required state file: {required}")
+
+        contents = {}
+        for fname in ('NEXT.md', 'STATUS.md', 'TEST_LOG.md'):
+            fpath = target_dir / fname
+            if fpath.exists():
+                content = fpath.read_text(encoding='utf-8')
+                contents[fname] = content
+                is_valid, file_errors = self.validate(content, str(fpath))
+                if not is_valid:
+                    errors.extend(file_errors)
+
+        # Cross-file check: NEXT.md and STATUS.md mode must agree
+        if 'NEXT.md' in contents and 'STATUS.md' in contents:
+            next_mode = self._extract_mode_number(contents['NEXT.md'])
+            status_mode = self._extract_mode_number(contents['STATUS.md'])
+            if next_mode and status_mode and next_mode.lower() != status_mode.lower():
+                errors.append(
+                    f"Mode mismatch between NEXT.md ({next_mode}) and STATUS.md ({status_mode})"
+                )
 
         return len(errors) == 0, errors
 
@@ -485,30 +514,16 @@ def validate_dir(dir_path):
 @cli.command(name='validate-ai-dir')
 @click.argument('ai_dir', type=click.Path(exists=True, file_okay=False))
 def validate_ai_dir(ai_dir):
-    """Validate .ai/ state files (NEXT.md, STATUS.md, TEST_LOG.md)."""
+    """Validate .ai/ state files (NEXT.md, STATUS.md, TEST_LOG.md) and cross-file consistency."""
     validator = AIStateValidator()
-    target_dir = Path(ai_dir)
-    all_valid = True
-    checked = 0
-
-    for fname in ('NEXT.md', 'STATUS.md', 'TEST_LOG.md'):
-        fpath = target_dir / fname
-        if not fpath.exists():
-            continue
-        checked += 1
-        content = fpath.read_text(encoding='utf-8')
-        is_valid, errors = validator.validate(content, str(fpath))
-        status = "✓" if is_valid else "✗"
-        click.echo(f"{status} {fname}")
-        if not is_valid:
-            all_valid = False
-            for error in errors:
-                click.echo(f"    - {error}")
-
-    if checked == 0:
-        click.echo(f"No state files found in {ai_dir}")
-
-    exit(0 if all_valid else 1)
+    is_valid, errors = validator.validate_directory(ai_dir)
+    if is_valid:
+        click.echo(f"✓ {ai_dir} state validation passed")
+    else:
+        click.echo(f"✗ {ai_dir} state validation failed:")
+        for error in errors:
+            click.echo(f"    - {error}")
+    exit(0 if is_valid else 1)
 
 
 if __name__ == '__main__':

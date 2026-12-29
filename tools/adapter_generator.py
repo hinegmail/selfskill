@@ -241,7 +241,7 @@ class AdapterGenerator:
                     if not is_valid:
                         for vname, verrors in validator_errors.items():
                             for msg in verrors:
-                                validation_warnings.append(
+                                validation_errors.append(
                                     f"{platform}/{vname}: {msg}"
                                 )
 

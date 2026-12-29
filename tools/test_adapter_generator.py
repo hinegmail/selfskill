@@ -98,10 +98,10 @@ You must not:
             template_dir.mkdir(exist_ok=True)
             
             # Create base templates
-            (template_dir / "base.j2").write_text("Base content: {{ version }}")
+            (template_dir / "base.j2").write_text("# Base content: v{{ version }}")
             (template_dir / "modes.j2").write_text("Modes content")
             (template_dir / "rules.j2").write_text("Rules content")
-            (template_dir / "footer.j2").write_text("Footer: {{ version }}")
+            (template_dir / "footer.j2").write_text("Footer: v{{ version }}")
             (template_dir / "mode_reference.j2").write_text("Mode Reference: {{ version }}\nHard Stop AWAITING_VERIFICATION 物理停机\nOne-Card Gate Contract Card frozen 单卡 开工契约 Contract Freezing\nIron Triangle 铁三角 Git Commit commit hash 物理门禁\nAnti-Collusion 防自验作弊 防同谋 Exit Code Assertion Immutability\nAnti-Mock mockData fakeData dummyData sampleData demoData fallbackData 真实数据源铁律 allow-mock")
             
             # Create platforms directory
@@ -391,6 +391,20 @@ You must not:
         ])
         
         assert result.exit_code != 0
+
+    def test_adapter_validator_errors_fail_generation(self, test_environment):
+        """Test that AdapterValidator errors fail generation (P0-14)."""
+        # Write a broken markdown adapter (unclosed code fence)
+        broken_template = Path(test_environment['template_dir'], 'platforms', 'claude.j2')
+        broken_template.write_text("# Broken\n```python\nprint('unclosed')\n", encoding='utf-8')
+        generator = AdapterGenerator(
+            skill_file=test_environment['skill_file'],
+            template_dir=test_environment['template_dir'],
+            output_dir=test_environment['output_dir'],
+        )
+        result = generator.generate(platforms=['claude'])
+        assert result.success is False
+        assert len(result.validation_errors) > 0
 
 
 if __name__ == '__main__':

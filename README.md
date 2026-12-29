@@ -33,11 +33,10 @@ ProjectOrchestrator is configured as a standard skill at `.agents/skills/project
 
 ```
 .agents/skills/project-orchestrator/
-├── SKILL.md                  # Core skill (YAML frontmatter + compact instructions)
-└── references/               # On-demand loaded references
-    ├── mode-reference.md     # Full mode output templates (Mode 0-6.5)
-    └── forbidden-behaviors.md # Forbidden behaviors + Git Hook scripts
+└── SKILL.md                  # Standard skill entry (YAML frontmatter + compact instructions)
 ```
+
+Full mode output templates live in `.ai/MODE_REFERENCE.md` (auto-generated from `skill.md` and installed by `init.sh` / `init.ps1`).
 
 Simply open a conversation and type a trigger keyword like **"继续项目"** / **"continue"** — the skill activates automatically based on the YAML `description` field.
 
@@ -130,10 +129,7 @@ ProjectOrchestrator/
 ├── skill.md                  # Core Skill instructions (Single Source of Truth)
 ├── .agents/skills/            # Standard skill directory (on-demand activation)
 │   └── project-orchestrator/
-│       ├── SKILL.md           # Skill with YAML frontmatter (auto-discoverable)
-│       └── references/        # On-demand loaded references
-│           ├── mode-reference.md      # Full mode output templates
-│           └── forbidden-behaviors.md # Forbidden behaviors + Git Hook
+│       └── SKILL.md           # Skill entry with YAML frontmatter (auto-discoverable)
 ├── README.md                 # This file (English)
 ├── README_CN.md              # Chinese description (简体中文)
 ├── init.ps1                  # PowerShell initialization script (Windows)

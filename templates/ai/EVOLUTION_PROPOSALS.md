@@ -21,6 +21,17 @@
 ### 建议变更
 {具体的修改内容}
 
+### Exact Patch
+- **Target File**: `{.ai/{file}.md or path/to/file}`
+- **Search**:
+```
+{exact original text to replace}
+```
+- **Replace**:
+```
+{exact replacement text}
+```
+
 ### 目标文件
 {.ai/{file}.md}
 

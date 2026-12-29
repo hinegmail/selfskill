@@ -40,6 +40,8 @@ SKILL_SOURCE="$SCRIPT_DIR"
 # Track errors for proper exit codes
 MISSING_TEMPLATES=0
 MISSING_ADAPTERS=0
+UNKNOWN_IDES=0
+HOOK_ERRORS=0
 
 # ============================================================
 # 参数解析
@@ -228,39 +230,48 @@ if [[ -f "$RULES_PATH" && "$MICRO_MODE" = false ]]; then
                 DESIGN_CONTENT=$(cat "$AI_DIR/DESIGN.md")
             fi
 
-            # Heuristic: detect primary language from design content
-            # Default: Python (safe fallback for non-template projects)
-            LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
-            if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
-                LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
-            elif echo "$DESIGN_CONTENT" | grep -qE "Go\b|Golang"; then
-                LANG_NAME="Go"; STYLE="gofmt + go vet"; INDENT="tabs"
-            elif echo "$DESIGN_CONTENT" | grep -q "Rust"; then
-                LANG_NAME="Rust"; STYLE="rustfmt + clippy"; INDENT="4 spaces"
-            elif echo "$DESIGN_CONTENT" | grep -qE "Java|Spring"; then
-                LANG_NAME="Java"; STYLE="Google Java Style + Checkstyle"; INDENT="4 spaces"
+            # Only auto-fill if DESIGN.md exists and is NOT an unfilled template
+            DESIGN_IS_REAL=false
+            if [[ -n "$DESIGN_CONTENT" ]] && ! echo "$DESIGN_CONTENT" | grep -qE '^# 项目名称|\[如 React|\[简述系统整体架构设计|\{项目名称\}|\{待填写\}|\{服务名称\}|\{核心技术选型\}'; then
+                DESIGN_IS_REAL=true
             fi
 
-            # Heuristic: detect auth middleware from design content
-            AUTH_MW="无（基于 user_id 隔离）"
-            if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
-                AUTH_MW="JWT"
-            elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
-                AUTH_MW="OAuth 2.0"
-            elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
-                AUTH_MW="Session"
+            if [[ "$DESIGN_IS_REAL" = false ]]; then
+                echo "  ⏭️  RULES.md 保留模板占位符（DESIGN.md 尚未填充真实内容，待 Mode 0 填充）"
+            else
+                # Heuristic: detect primary language from real design content
+                LANG_NAME="Python"; STYLE="PEP 8 + mypy 类型检查"; INDENT="4 spaces"
+                if echo "$DESIGN_CONTENT" | grep -qE "TypeScript|React|Vue|Angular"; then
+                    LANG_NAME="TypeScript"; STYLE="ESLint + Prettier"; INDENT="2 spaces"
+                elif echo "$DESIGN_CONTENT" | grep -qE "(^|[^A-Za-z])Go([^A-Za-z]|$)|Golang"; then
+                    LANG_NAME="Go"; STYLE="gofmt + go vet"; INDENT="tabs"
+                elif echo "$DESIGN_CONTENT" | grep -q "Rust"; then
+                    LANG_NAME="Rust"; STYLE="rustfmt + clippy"; INDENT="4 spaces"
+                elif echo "$DESIGN_CONTENT" | grep -qE "(^|[^A-Za-z])Java([^A-Za-z]|$)|Spring"; then
+                    LANG_NAME="Java"; STYLE="Google Java Style + Checkstyle"; INDENT="4 spaces"
+                fi
+
+                # Heuristic: detect auth middleware from design content
+                AUTH_MW="无（基于 user_id 隔离）"
+                if echo "$DESIGN_CONTENT" | grep -qE "JWT|json.web.token"; then
+                    AUTH_MW="JWT"
+                elif echo "$DESIGN_CONTENT" | grep -q "OAuth"; then
+                    AUTH_MW="OAuth 2.0"
+                elif echo "$DESIGN_CONTENT" | grep -qE "Session|session.based"; then
+                    AUTH_MW="Session"
+                fi
+
+                # Perform replacements (use temp file for macOS compatibility)
+                sed \
+                    -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
+                    -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
+                    -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
+                    -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
+                    -e "s/{e.g., 120}/120/g" \
+                    "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
+
+                echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
             fi
-
-            # Perform replacements (use temp file for macOS compatibility)
-            sed \
-                -e "s/{auth_middleware_name}/$(printf '%s' "$AUTH_MW" | sed 's/[&/\]/\\&/g')/g" \
-                -e "s/{语言 1}/$(printf '%s' "$LANG_NAME" | sed 's/[&/\]/\\&/g')/g" \
-                -e "s/{风格指南，如 PEP 8 \/ ESLint + Prettier}/$(printf '%s' "$STYLE" | sed 's/[&/\]/\\&/g')/g" \
-                -e "s/{spaces \/ tabs}/$(printf '%s' "$INDENT" | sed 's/[&/\]/\\&/g')/g" \
-                -e "s/{e.g., 120}/120/g" \
-                "$RULES_PATH" > "$RULES_PATH.tmp" && mv "$RULES_PATH.tmp" "$RULES_PATH"
-
-            echo "  ✅ RULES.md placeholders auto-filled (lang=$LANG_NAME, auth=$AUTH_MW)"
         else
             echo "  ⏭️  RULES.md (已编辑过，跳过自动填充)"
         fi
@@ -466,7 +477,8 @@ for ide in "${IDES[@]}"; do
             INSTALLED_ADAPTERS="$INSTALLED_ADAPTERS kiro"
             ;;
         *)
-            echo "  ⚠️  未知 IDE: $ide"
+            echo "  ❌  未知 IDE: $ide"
+            UNKNOWN_IDES=$((UNKNOWN_IDES + 1))
             ;;
     esac
 done
@@ -616,8 +628,9 @@ if [[ "$INSTALL_HOOK" = true ]]; then
     GIT_DIR="$TARGET_PATH/.git"
     if [[ ! -d "$GIT_DIR" ]]; then
         echo ""
-        echo "⚠️  --install-hook: No .git directory found at $TARGET_PATH"
+        echo "❌  --install-hook: No .git directory found at $TARGET_PATH"
         echo "   Initialize a git repository first: git init"
+        HOOK_ERRORS=$((HOOK_ERRORS + 1))
     else
         HOOK_FILE="$GIT_DIR/hooks/pre-commit"
         HOOK_CONTENT='#!/bin/sh
@@ -631,7 +644,7 @@ HAS_ERROR=0
 if [ -f ".ai/NEXT.md" ] && [ -f ".ai/TASKS.md" ]; then
   ACTIVE_TASK=$(grep -oE "Task [0-9a-zA-Z]+[.-][0-9a-zA-Z]+" .ai/NEXT.md | head -n 1)
   if [ ! -z "$ACTIVE_TASK" ]; then
-    if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md && grep -q "Active = $ACTIVE_TASK" .ai/NEXT.md; then
+    if grep -q "\[x\] $ACTIVE_TASK" .ai/TASKS.md; then
       echo "❌ [ProjectOrchestrator Linter] Integrity Error: $ACTIVE_TASK is marked complete [x] in TASKS.md but is still set as Active in NEXT.md!"
       echo "Please update NEXT.md to set the next active task before committing."
       HAS_ERROR=1
@@ -702,6 +715,10 @@ fi
 echo "✅ [ProjectOrchestrator Linter] Document integrity check passed (v2.0)"
 '
         mkdir -p "$GIT_DIR/hooks"
+        if [[ -f "$HOOK_FILE" ]]; then
+            backup_file "$HOOK_FILE"
+            echo "  *️⃣  Existing pre-commit hook backed up as pre-commit.bak"
+        fi
         echo "$HOOK_CONTENT" > "$HOOK_FILE"
         chmod +x "$HOOK_FILE"
         echo ""
@@ -715,15 +732,21 @@ fi
 # ============================================================
 
 echo ""
-if [[ $MISSING_TEMPLATES -gt 0 || $MISSING_ADAPTERS -gt 0 ]]; then
-    echo "⚠️ 初始化完成（有警告）"
+if [[ $MISSING_TEMPLATES -gt 0 || $MISSING_ADAPTERS -gt 0 || $UNKNOWN_IDES -gt 0 || $HOOK_ERRORS -gt 0 ]]; then
+    echo "⚠️ 初始化完成（有错误）"
     if [[ $MISSING_TEMPLATES -gt 0 ]]; then
         echo "  ❌ 缺失模板文件: $MISSING_TEMPLATES 个"
     fi
     if [[ $MISSING_ADAPTERS -gt 0 ]]; then
         echo "  ❌ 缺失适配器文件: $MISSING_ADAPTERS 个"
     fi
-    echo "  请检查源目录完整性: $SKILL_SOURCE"
+    if [[ $UNKNOWN_IDES -gt 0 ]]; then
+        echo "  ❌ 未知 IDE 参数: $UNKNOWN_IDES 个"
+    fi
+    if [[ $HOOK_ERRORS -gt 0 ]]; then
+        echo "  ❌ Hook 安装失败: $HOOK_ERRORS 个（缺少 .git 目录）"
+    fi
+    echo "  请检查源目录完整性与参数: $SKILL_SOURCE"
     exit 1
 fi
 

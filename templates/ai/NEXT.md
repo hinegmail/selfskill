@@ -12,7 +12,7 @@
 * **所属阶段**: {待提取所属阶段}
 * **状态**: IN_PROGRESS
 * **当前模式**: Mode 1 (CONTEXT_AUDIT)
-* **契约批准**: [ ] 未批准 / [x] 已批准 (Mode 2 后冻结)
+* **契约状态 (contract_status)**: DRAFT <!-- DRAFT | APPROVED (Mode 2 批准后改为 APPROVED 并冻结) -->
 
 ## 🔗 前序依赖检查 (DAG Pre-requisites)
 * **前置依赖**: 无 / [{待检查的前置任务 ID}]
