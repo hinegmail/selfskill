@@ -174,12 +174,16 @@ copy_template_file() {
     fi
 }
 
-# F4: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
+# F4/M2: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
 if [[ -f "$SKILL_SOURCE/skill.md" && -f "$AI_DIR/MODE_REFERENCE.md" ]]; then
-    SKILL_VER=$(grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" | head -n 1 | sed 's/Skill //')
-    OLD_MREF_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$AI_DIR/MODE_REFERENCE.md" | head -n 1 | sed 's/Version\*\*: //')
-    if [[ -n "$SKILL_VER" && -n "$OLD_MREF_VER" && "$SKILL_VER" != "$OLD_MREF_VER" ]]; then
-        echo "  ⚠️  Version mismatch (installed): skill.md=$SKILL_VER vs .ai/MODE_REFERENCE.md=$OLD_MREF_VER (updating now)"
+    SKILL_VER=$({ grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" || true; } | head -n 1 | sed 's/Skill //')
+    OLD_MREF_VER=$({ grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$AI_DIR/MODE_REFERENCE.md" || true; } | head -n 1 | sed 's/Version\*\*: //')
+    if [[ -n "$SKILL_VER" ]]; then
+        if [[ -z "$OLD_MREF_VER" ]]; then
+            echo "  ⚠️  Version unknown (missing Version header): .ai/MODE_REFERENCE.md (updating now)"
+        elif [[ "$SKILL_VER" != "$OLD_MREF_VER" ]]; then
+            echo "  ⚠️  Version mismatch (installed): skill.md=$SKILL_VER vs .ai/MODE_REFERENCE.md=$OLD_MREF_VER (updating now)"
+        fi
     fi
 fi
 
@@ -450,22 +454,26 @@ else
     fi
 fi
 
-# B2/F4: Compare skill.md version against source MODE_REFERENCE.md, installed .ai/MODE_REFERENCE.md, and source adapters
+# B2/F4/M2: Compare skill.md version against source MODE_REFERENCE.md, installed .ai/MODE_REFERENCE.md, and source adapters
 if [[ -f "$SKILL_SOURCE/skill.md" ]]; then
-    SKILL_VER=$(grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" | head -n 1 | sed 's/Skill //')
+    SKILL_VER=$({ grep -oE 'Skill v[0-9]+\.[0-9]+(\.[0-9]+)?' "$SKILL_SOURCE/skill.md" || true; } | head -n 1 | sed 's/Skill //')
     if [[ -n "$SKILL_VER" ]]; then
         for ver_check in "$TEMPLATES_DIR/MODE_REFERENCE.md" "$AI_DIR/MODE_REFERENCE.md"; do
             if [[ -f "$ver_check" ]]; then
-                FOUND_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ver_check" | head -n 1 | sed 's/Version\*\*: //')
-                if [[ -n "$FOUND_VER" && "$SKILL_VER" != "$FOUND_VER" ]]; then
+                FOUND_VER=$({ grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ver_check" || true; } | head -n 1 | sed 's/Version\*\*: //')
+                if [[ -z "$FOUND_VER" ]]; then
+                    echo "  ⚠️  Version unknown (missing Version header): $ver_check"
+                elif [[ "$SKILL_VER" != "$FOUND_VER" ]]; then
                     echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs $ver_check=$FOUND_VER. Run: python tools/adapter_generator.py"
                 fi
             fi
         done
         for ad_file in "$ADAPTERS_DIR"/*.md "$ADAPTERS_DIR"/*.mdc; do
             [[ -f "$ad_file" ]] || continue
-            AD_VER=$(grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ad_file" | head -n 1 | sed 's/Version\*\*: //')
-            if [[ -n "$AD_VER" && "$SKILL_VER" != "$AD_VER" ]]; then
+            AD_VER=$({ grep -oE 'Version\*\*: v[0-9]+\.[0-9]+(\.[0-9]+)?' "$ad_file" || true; } | head -n 1 | sed 's/Version\*\*: //')
+            if [[ -z "$AD_VER" ]]; then
+                echo "  ⚠️  Version unknown (missing Version header): $(basename "$ad_file")"
+            elif [[ "$SKILL_VER" != "$AD_VER" ]]; then
                 echo "  ⚠️  Version mismatch: skill.md=$SKILL_VER vs $(basename "$ad_file")=$AD_VER. Run: python tools/adapter_generator.py"
             fi
         done

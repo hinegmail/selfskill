@@ -1,6 +1,6 @@
 # Mode Reference — Full Output Templates
 
-> **Version**: v2.0 | **Generated**: 2026-12-29T10:04:50.369768Z | Auto-generated from skill.md
+> **Version**: v2.0 | **Generated**: 2026-12-29T10:21:24.962322Z | Auto-generated from skill.md
 
 > **📖 When to read this file**: Read the specific `### Mode N` section of this file when you are about to produce output for that mode for the **first time** in a conversation session. The compact IDE adapter only contains triggers and key rules — it does NOT contain the full output template format.
 >

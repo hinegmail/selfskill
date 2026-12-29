@@ -143,14 +143,18 @@ function Copy-TemplateFile {
     }
 }
 
-# F4: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
+# F4/M2: Check installed .ai/MODE_REFERENCE.md version BEFORE $alwaysFiles overwrites it
 $skillMdEarly = Join-Path $SkillSource "skill.md"
 $installedMrefEarly = Join-Path $AiDir "MODE_REFERENCE.md"
 if ((Test-Path $skillMdEarly) -and (Test-Path $installedMrefEarly)) {
     $svEarly = [regex]::Match((Get-Content $skillMdEarly -Raw -Encoding UTF8), 'Skill (v\d+\.\d+(?:\.\d+)?)')
     $imvEarly = [regex]::Match((Get-Content $installedMrefEarly -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
-    if ($svEarly.Success -and $imvEarly.Success -and $svEarly.Groups[1].Value -ne $imvEarly.Groups[1].Value) {
-        Write-Host "  [!] Version mismatch (installed): skill.md=$($svEarly.Groups[1].Value) vs .ai/MODE_REFERENCE.md=$($imvEarly.Groups[1].Value) (updating now)" -ForegroundColor Yellow
+    if ($svEarly.Success) {
+        if (-not $imvEarly.Success) {
+            Write-Host "  [!] Version unknown (missing Version header): .ai/MODE_REFERENCE.md (updating now)" -ForegroundColor Yellow
+        } elseif ($svEarly.Groups[1].Value -ne $imvEarly.Groups[1].Value) {
+            Write-Host "  [!] Version mismatch (installed): skill.md=$($svEarly.Groups[1].Value) vs .ai/MODE_REFERENCE.md=$($imvEarly.Groups[1].Value) (updating now)" -ForegroundColor Yellow
+        }
     }
 }
 
@@ -478,7 +482,9 @@ if (Test-Path $skillMdPath) {
         foreach ($vt in $verTargets) {
             if (Test-Path $vt) {
                 $m = [regex]::Match((Get-Content $vt -Raw -Encoding UTF8), 'Version\*\*:\s*(v\d+\.\d+(?:\.\d+)?)')
-                if ($m.Success -and $m.Groups[1].Value -ne $skillVer) {
+                if (-not $m.Success) {
+                    Write-Host "  [!] Version unknown (missing Version header): $vt" -ForegroundColor Yellow
+                } elseif ($m.Groups[1].Value -ne $skillVer) {
                     Write-Host "  [!] Version mismatch: skill.md=$skillVer vs $vt=$($m.Groups[1].Value). Run: python tools/adapter_generator.py" -ForegroundColor Yellow
                 }
             }
